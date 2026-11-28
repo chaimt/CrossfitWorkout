@@ -135,4 +135,33 @@ class PlanCompilerTest {
         assertEquals(null, part.sc.cap)
         assertEquals(null, part.seg!![0].cap)
     }
+
+    @Test
+    fun perSideSuffixRendersAfterMovementName() {
+        val base = sharedFixtureWorkout()
+        val sideItem = Item(
+            id = "50000000-0000-4000-8000-000000000007",
+            movementId = "cossack_squat",
+            name = "Cossack squat",
+            measure = com.wodcapture.domain.model.Measure(com.wodcapture.domain.model.MeasureKind.REPS, 8.0),
+            side = com.wodcapture.domain.model.Side.EACH,
+        )
+        val tempoItem = Item(
+            id = "50000000-0000-4000-8000-000000000008",
+            movementId = "goblet_squat",
+            name = "Goblet squat",
+            measure = com.wodcapture.domain.model.Measure(com.wodcapture.domain.model.MeasureKind.REPS, 10.0),
+            modifiers = listOf("tempo"),
+        )
+        val warmup = Part(
+            id = "30000000-0000-4000-8000-000000000007", label = "W",
+            kind = com.wodcapture.domain.model.PartKind.WARMUP,
+            format = ForTime(capSec = 120),
+            body = listOf(sideItem, tempoItem),
+        )
+        val w = base.copy(parts = listOf(warmup))
+        val lines = success(compiler.compile(w, TestSupport.profile, Fixtures.h1.identity)).plan.p[0].ln
+        assertTrue(lines.any { it == "8 Cossack squat /side" }, lines.toString())
+        assertTrue(lines.any { it == "10 tempo Goblet squat" }, lines.toString())
+    }
 }

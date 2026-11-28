@@ -557,10 +557,10 @@ private class PartCompiler(
         }
         val height = (item.height ?: item.target)?.let { " " + lengthText(it) }.orEmpty()
         val progression = item.progression?.let { " +${it.repsPerRound}/rd" }.orEmpty()
-        val side = if (item.side == Side.EACH) "/side" else ""
+        val side = if (item.side == Side.EACH) " /side" else ""
         val mods = if (fallback && item.modifiers.isNotEmpty()) item.modifiers.joinToString(" ", postfix = " ") else ""
         val names = listOfNotNull(item.displayName, item.name, catalog.shortName(item.movementId)).distinct()
-        val candidates = names.map { n -> "$qty$side$mods$n$load$height$progression".trim() }
+        val candidates = names.map { n -> "$qty$mods$n$side$load$height$progression".trim() }
         return DisplayText.firstFitting(candidates) ?: candidates.first()
     }
 
