@@ -26,7 +26,11 @@ import kotlinx.serialization.json.JsonObject
 private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
 
 /** Library/draft persistence with immutable revision history (REQ-DM02, AL01, AX16). */
-class WorkoutRepository(private val db: WodDatabase, private val ids: IdSource = IdSource.RANDOM) {
+class WorkoutRepository(
+    private val db: WodDatabase,
+    private val ids: IdSource = IdSource.RANDOM,
+    private val movements: MovementLibrary? = null,
+) {
     private val dao = db.dao()
 
     fun library() = dao.library()
@@ -50,7 +54,8 @@ class WorkoutRepository(private val db: WodDatabase, private val ids: IdSource =
      * text, no parse result. It reaches the watch only after Review (REQ-AE05).
      */
     fun createManual(w: Workout, nowSec: Long): WorkoutEntity {
-        val stored = w.copy(revision = 1, createdAt = nowSec, updatedAt = nowSec)
+        val taught = movements?.linkOrAdd(w, nowSec) ?: w
+        val stored = taught.copy(revision = 1, createdAt = nowSec, updatedAt = nowSec)
         val e = WorkoutEntity(
             id = stored.id, revision = 1, title = stored.title, date = stored.date, workoutJson = DomainJson.encodeWorkout(stored),
             imagePaths = json.encodeToString(ListSerializer(String.serializer()), emptyList()), rawText = null,
@@ -63,10 +68,24 @@ class WorkoutRepository(private val db: WodDatabase, private val ids: IdSource =
     /** Saves an edit as the next revision; prior revisions stay immutable (REQ-DM15). */
     fun saveRevision(entity: WorkoutEntity, edited: Workout, nowSec: Long, status: String = "saved"): WorkoutEntity {
         val prev = DomainJson.decodeWorkout(entity.workoutJson)
-        val next = ReviewActions.newRevision(prev, edited, nowSec)
+        val linked = movements?.linkOrAdd(edited, nowSec) ?: edited
+        val next = ReviewActions.newRevision(prev, linked, nowSec)
         val e = entity.copy(revision = next.revision, title = next.title, date = next.date, workoutJson = DomainJson.encodeWorkout(next), status = status, updatedAt = nowSec)
         runBlocking { db.withTransaction { dao.insertRevision(WorkoutRevisionEntity(entity.id, entity.revision, entity.workoutJson, nowSec)); dao.upsertWorkout(e) } }
         return e
+    }
+
+    /**
+     * Teaches the movement library from a stored workout (REQ-DM12): used after a parse lands
+     * (DAO `completeParse` has no app-layer hook) and after alternative-apply. Rewrites the
+     * stored workout only when linking changed it.
+     */
+    fun learnStored(id: String, nowSec: Long) {
+        val lib = movements ?: return
+        val entity = dao.workout(id) ?: return
+        val workout = runCatching { DomainJson.decodeWorkout(entity.workoutJson) }.getOrNull() ?: return
+        val linked = lib.linkOrAdd(workout, nowSec)
+        if (linked != workout) dao.upsertWorkout(entity.copy(workoutJson = DomainJson.encodeWorkout(linked), updatedAt = nowSec))
     }
 
     fun setStatus(entity: WorkoutEntity, status: String) = dao.upsertWorkout(entity.copy(status = status))

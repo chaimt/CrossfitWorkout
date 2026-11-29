@@ -85,6 +85,7 @@ private typealias PartEdit = ((ManualPartForm) -> ManualPartForm) -> Unit
 @Composable
 fun ManualWorkoutScreen(vm: AppViewModel, onCreated: (String) -> Unit, back: () -> Unit) {
     val current by vm.manualForm.collectAsState()
+    val liveCatalog by vm.catalogFlow.collectAsState()
     LaunchedEffect(Unit) { if (vm.manualForm.value == null) vm.startManual() }
     val form = current ?: return
     val build = remember(form) { vm.buildManual(form) }
@@ -116,7 +117,7 @@ fun ManualWorkoutScreen(vm: AppViewModel, onCreated: (String) -> Unit, back: () 
                 }
                 items(parts, key = { it.id }) { part ->
                     PartCard(
-                        vm.catalog, section, ManualForms.effectiveLabel(form, part), part, form.loadUnit, form.loadStep, ids,
+                        liveCatalog, section, ManualForms.effectiveLabel(form, part), part, form.loadUnit, form.loadStep, ids,
                         build.report.issues.filter { it.partId == part.id },
                         onChange = { f -> edit { ManualForms.updatePart(it, part.id, f) } },
                         onRemove = { edit { ManualForms.removePart(it, part.id) } },

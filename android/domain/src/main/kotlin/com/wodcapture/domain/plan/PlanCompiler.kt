@@ -74,7 +74,19 @@ sealed interface CompileResult {
  * without a dedicated MVP mode compile only as an accepted manual fallback (REQ-DM18). Nothing is
  * truncated: anything that does not fit is reported as a [CompileError].
  */
+/**
+ * Catalog view that re-reads the current library on every compile, so movements added by a
+ * saved workout are visible to the very next plan without rebuilding the compiler (REQ-DM12).
+ */
+private class RefreshingCatalog(private val current: () -> MovementCatalog) : MovementCatalog(emptyList()) {
+    override val movements: List<com.wodcapture.domain.catalog.Movement> get() = current().movements
+    override fun byId(id: String?): com.wodcapture.domain.catalog.Movement? = current().byId(id)
+    override fun lookup(token: String): com.wodcapture.domain.catalog.Movement? = current().lookup(token)
+    override fun shortName(id: String?): String? = current().shortName(id)
+}
+
 class PlanCompiler(private val catalog: MovementCatalog) {
+    constructor(catalogs: () -> MovementCatalog) : this(RefreshingCatalog(catalogs))
 
     fun compile(workout: Workout, profile: AthleteProfile, identity: PlanIdentity, options: CompileOptions = CompileOptions()): CompileResult {
         // Unknown local versions stay retained but never compile (REQ-DM26).

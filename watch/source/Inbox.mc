@@ -41,15 +41,76 @@ module Inbox {
     const MAX_PLANS = 10;
     const MAX_TOMBSTONES = 20;
 
-    //! Inbox rows, newest received first.
+    //! Inbox rows, newest received first. Malformed rows (stranded by an
+    //! older build or a torn write) are dropped and the cleaned index is
+    //! written back, so stored data can never crash a launch (REQ-WO05).
+    //! A valid row is [id:String, rev:Number, recv:Number, title:(String?),
+    //! date:(String?), parts:Number, bytes:Number, tz:(String?)].
     function index(kv as Kv) as Array {
         var ix = kv.get("ix");
-        return ix instanceof Array ? ix : [];
+        if (!(ix instanceof Array)) {
+            return [];
+        }
+        var clean = [];
+        for (var i = 0; i < (ix as Array).size(); i++) {
+            var r = (ix as Array)[i];
+            if (_validRow(r)) {
+                clean.add(r);
+            }
+        }
+        if (clean.size() != (ix as Array).size()) {
+            kv.put("ix", clean);
+        }
+        return clean;
+    }
+
+    //! Row-shape guard: every element the launch path casts must have the
+    //! expected type, so a corrupt row degrades to "plan missing", never IQ!.
+    function _validRow(r) as Boolean {
+        if (!(r instanceof Array) || (r as Array).size() < 8) {
+            return false;
+        }
+        var row = r as Array;
+        // rev/recv/parts/bytes are always written as Numbers.
+        if (!(row[IX_REV] instanceof Number) || !(row[IX_RECV] instanceof Number)
+                || !(row[IX_PARTS] instanceof Number) || !(row[IX_BYTES] instanceof Number)) {
+            return false;
+        }
+        // id is always a String; title/date/tz are String-or-absent.
+        if (!(row[IX_ID] instanceof String)) {
+            return false;
+        }
+        for (var i = 0; i < 3; i++) {
+            var c = [IX_TITLE, IX_DATE, IX_TZ][i];
+            if (row[c] != null && !(row[c] instanceof String)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     function tombstones(kv as Kv) as Array {
         var tb = kv.get("tb");
-        return tb instanceof Array ? tb : [];
+        if (!(tb instanceof Array)) {
+            return [];
+        }
+        var clean = [];
+        for (var i = 0; i < (tb as Array).size(); i++) {
+            var t = (tb as Array)[i];
+            if (_validTombstone(t)) {
+                clean.add(t);
+            }
+        }
+        if (clean.size() != (tb as Array).size()) {
+            kv.put("tb", clean);
+        }
+        return clean;
+    }
+
+    //! Tombstone-shape guard: [id:String, rev:Number].
+    function _validTombstone(t) as Boolean {
+        return t instanceof Array && (t as Array).size() >= 2
+            && ((t as Array)[0] instanceof String) && ((t as Array)[1] instanceof Number);
     }
 
     function generation(kv as Kv) as Number {

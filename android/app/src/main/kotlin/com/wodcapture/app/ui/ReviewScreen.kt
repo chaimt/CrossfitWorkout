@@ -472,7 +472,7 @@ private fun NodeActions(reorder: Boolean, onUp: () -> Unit, onDown: () -> Unit, 
 @Composable
 private fun ItemEditor(vm: AppViewModel, part: Part, item: Item, suggestion: LoadSuggestion?, onChange: (Part) -> Unit) {
     fun set(f: (Item) -> Item) = onChange(Editing.updateNode(part, item.id) { f(it as Item) })
-    val catalog = vm.catalog
+    val catalog by vm.catalogFlow.collectAsState()
     if (WorkoutSection.of(part) == WorkoutSection.WEIGHTS) {
         // Weights come from the lift list (owner request 2026-11-05); a parsed free-text lift is
         // flagged so it can be matched to the list.

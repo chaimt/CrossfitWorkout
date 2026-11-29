@@ -37,7 +37,44 @@ module History {
 
     function rows(kv as Kv) as Array {
         var hx = kv.get("hx");
-        return hx instanceof Array ? hx : [];
+        if (!(hx instanceof Array)) {
+            return [];
+        }
+        // Malformed rows (stranded by an older build or a torn write) are
+        // dropped with the cleaned index written back, so stored data can
+        // never crash a launch (REQ-WO05).
+        // A valid row is [id:String, kind:String, title:String, label:String,
+        // t0:Number, score:String, sent:Boolean, bytes:Number, status:String].
+        var clean = [];
+        for (var i = 0; i < (hx as Array).size(); i++) {
+            var r = (hx as Array)[i];
+            if (_validRow(r)) {
+                clean.add(r);
+            }
+        }
+        if (clean.size() != (hx as Array).size()) {
+            kv.put("hx", clean);
+        }
+        return clean;
+    }
+
+    //! Row-shape guard: every element the launch path casts must have the
+    //! expected type, so a corrupt row degrades to "result missing", never IQ!.
+    function _validRow(r) as Boolean {
+        if (!(r instanceof Array) || (r as Array).size() < 9) {
+            return false;
+        }
+        var row = r as Array;
+        if (!(row[HX_ID] instanceof String) || !(row[HX_KIND] instanceof String)
+                || !(row[HX_TITLE] instanceof String) || !(row[HX_LABEL] instanceof String)
+                || !(row[HX_SCORE] instanceof String) || !(row[HX_STATUS] instanceof String)) {
+            return false;
+        }
+        if (!(row[HX_T0] instanceof Number) || !(row[HX_BYTES] instanceof Number)
+                || !(row[HX_SENT] instanceof Boolean)) {
+            return false;
+        }
+        return true;
     }
 
     function object(kv as Kv, id as String) as Dictionary? {

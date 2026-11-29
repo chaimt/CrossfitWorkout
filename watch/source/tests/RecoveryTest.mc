@@ -89,6 +89,23 @@ function testRecoveryKeepsCheckpointWhenStorageRefuses(logger as Test.Logger) as
 }
 
 (:test)
+function testRecoveryDropsPoisonedSnapshot(logger as Test.Logger) as Boolean {
+    var kv = new MemKv();
+    kv.put("snap", {"ti" => "Broken", "p" => "not-an-array"});
+    // ps=false + cur past the end short-circuits before touching plan parts,
+    // so the malformed sel/cl are reached through the validation path.
+    Checkpoint.save(kv, {
+        "v" => 1, "sid" => "s", "sel" => [99, "x"], "cur" => 5,
+        "cl" => [CS_RUN, CS_RUN, 5000, 5000, 0],
+        "t0" => 1, "ps" => false, "rid" => "r", "ent" => [], "ev" => []
+    });
+    Test.assert(Recovery.run(kv, "unknown") == null);
+    Test.assert(!Checkpoint.exists(kv));
+    Test.assert(kv.get("snap") == null);
+    return true;
+}
+
+(:test)
 function testFitSportSelection(logger as Test.Logger) as Boolean {
     var a = FitSport.choose(["strength_sets", "amrap", "emom"]);
     Test.assertEqual(Activity.SPORT_HIIT as Number, a[0]);

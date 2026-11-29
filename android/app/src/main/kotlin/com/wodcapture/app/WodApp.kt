@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.room.Room
 import com.wodcapture.app.ciq.ConnectIqAdapter
 import com.wodcapture.app.data.AppSettings
+import com.wodcapture.app.data.MovementLibrary
 import com.wodcapture.app.data.OutboxStore
 import com.wodcapture.app.data.planSyncNotices
 import com.wodcapture.app.data.syncLogTime
@@ -61,9 +62,12 @@ class AppContainer(context: Context) {
     val db: WodDatabase = Room.databaseBuilder(context, WodDatabase::class.java, "wod.db").build()
     val settings = SettingsStore(context)
     val secrets = SecretStore(context)
-    val catalog: MovementCatalog by lazy { MovementCatalog.fromClasspath() }
-    val compiler by lazy { PlanCompiler(catalog) }
-    val workouts = WorkoutRepository(db)
+    /** Persistent movement library: seed catalog plus athlete-added movements (REQ-DM12). */
+    val movements = MovementLibrary(db)
+    /** Merged catalog for call sites that only need a snapshot (parser, tests). */
+    val catalog: MovementCatalog get() = movements.current()
+    val compiler by lazy { PlanCompiler({ movements.current() }) }
+    val workouts = WorkoutRepository(db, movements = movements)
     /** In-app updates from GitHub Releases (REQ-AP07). */
     val updater by lazy { AppUpdater(context.applicationContext) }
     val ids: IdSource = IdSource.RANDOM
@@ -92,6 +96,7 @@ class AppContainer(context: Context) {
 
     init {
         sync.execute {
+            runCatching { movements.refresh() }
             val ingest = ResultIngest(results) { generation }
             engine = SyncEngine(
                 transport = ciq,
@@ -165,10 +170,12 @@ class AppContainer(context: Context) {
             db.runInTransaction {
                 dao.cancelAllJobs(); dao.wipeJobs(); dao.wipeWorkouts(); dao.wipeRevisions(); dao.wipeResults()
                 dao.wipeSessions(); dao.wipePlans(); dao.wipeChunks(); dao.clearOutbox()
+                dao.wipeCustomMovements()
                 // "All local data" includes quarantined old-pairing payloads and dedupe records:
                 // after the generation bump every old message is quarantined before dedupe applies.
                 dao.wipeQuarantine(); dao.wipeDedupe()
             }
+            runCatching { movements.refresh() }
             settings.update { it.copy(generation = it.generation + 1, profileRevision = it.profileRevision + 1) }
             secrets.clear()
             appContext.filesDir.resolve("captures").deleteRecursively()

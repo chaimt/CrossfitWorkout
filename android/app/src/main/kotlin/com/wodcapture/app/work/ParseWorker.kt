@@ -67,6 +67,13 @@ class ParseWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             throw e
         }
         val done = dao.completeParse(jobId, outcome, System.currentTimeMillis() / 1000, isStopped)
+        if (done?.state == JobState.READY) {
+            runCatching {
+                val draftId = dao.job(jobId)?.draftId ?: jobRow.draftId
+                c.workouts.learnStored(draftId, System.currentTimeMillis() / 1000)
+                c.movements.refresh()
+            }
+        }
         return if (done?.state == JobState.QUEUED && outcome is ParseOutcome.Failure && outcome.error.retryable) Result.retry() else Result.success()
     }
 

@@ -90,6 +90,7 @@ private fun liftWeight(lift: TopLift): String = MassMath.formatMass(lift.load) +
 /** Lift from the lift list, weight in Settings → Weight unit, reps (default 1) and date (default today). */
 @Composable
 fun ManualLiftDialog(vm: AppViewModel, close: () -> Unit) {
+    val catalog by vm.catalogFlow.collectAsState()
     val settings by vm.settings.collectAsState()
     val unit = settings.profile.displayUnit
     var lift by remember { mutableStateOf<Movement?>(null) }
@@ -102,7 +103,7 @@ fun ManualLiftDialog(vm: AppViewModel, close: () -> Unit) {
         title = { Text("Add lift") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                LiftField(vm.catalog, lift?.name.orEmpty(), lift?.id, Modifier.fillMaxWidth()) { lift = it }
+                LiftField(catalog, lift?.name.orEmpty(), lift?.id, Modifier.fillMaxWidth()) { lift = it }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Field("Weight (${unit.wire})", weight, Modifier.weight(1f), numeric = true) { weight = it }
                     Field("Reps", reps, Modifier.weight(1f), numeric = true) { reps = it }

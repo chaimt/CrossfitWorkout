@@ -148,8 +148,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun giveConsent() = viewModelScope.launch { c.settings.update { it.copy(consentGiven = true) } }
 
+    /** Explicit Save (UI plan conversion): new free-text movements join the library (REQ-DM12). */
     fun save(entity: WorkoutEntity, edited: Workout) = viewModelScope.launch(Dispatchers.IO) {
-        c.workouts.saveRevision(entity, edited, nowSec())
+        val taught = c.movements.linkOrAdd(edited, nowSec())
+        c.workouts.saveRevision(entity, taught, nowSec())
         message.value = "Saved revision ${entity.revision + 1}"
     }
 
@@ -180,8 +182,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * "Send to watch" (REQ-AE05): save first, compile with the chosen levels, keep a stable plan
      * lineage per workout + target and queue `plan.put`; then prompt to open WOD Coach (REQ-AW03).
      */
+    /**
+     * "Send to watch" also converts the UI plan: free-text movements join the library first
+     * (REQ-DM12), then the linked workout is saved and compiled.
+     */
     fun sendToWatch(entity: WorkoutEntity, edited: Workout, levels: Map<String, String>) = viewModelScope.launch(Dispatchers.IO) {
-        val saved = if (DomainJson.encodeWorkout(edited) != entity.workoutJson) c.workouts.saveRevision(entity, edited, nowSec()) else entity
+        // linkOrAdd stores any new library rows without touching the workout row; saveRevision
+        // then persists the linked plan only when it differs (idempotent, no empty revisions).
+        val taught = c.movements.linkOrAdd(edited, nowSec())
+        val saved = if (DomainJson.encodeWorkout(taught) != entity.workoutJson) c.workouts.saveRevision(entity, taught, nowSec()) else entity
         val workout = DomainJson.decodeWorkout(saved.workoutJson)
         val target = c.currentTarget() ?: run { message.value = "No watch selected (Device screen)"; return@launch }
         c.sync.execute {
@@ -357,7 +366,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** "Save & log result" (REQ-AC09, REQ-AL03): saves the reviewed workout, then opens manual entry. */
     fun saveAndLog(entity: WorkoutEntity, edited: Workout, onSaved: (String) -> Unit) = viewModelScope.launch {
-        withContext(Dispatchers.IO) { c.workouts.saveRevision(entity, edited, nowSec()) }
+        withContext(Dispatchers.IO) {
+            // Same UI-plan conversion as Save: the library learns free-text movements (REQ-DM12).
+            val taught = c.movements.linkOrAdd(edited, nowSec())
+            c.workouts.saveRevision(entity, taught, nowSec())
+        }
         onSaved(entity.id)
     }
 
@@ -392,7 +405,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun newId(): String = c.ids.newId()
 
-    val catalog get() = c.catalog
+    /** Live movement library (seed + athlete-added); pickers/autocomplete collect this. */
+    val catalogFlow: kotlinx.coroutines.flow.StateFlow<com.wodcapture.domain.catalog.MovementCatalog> = c.movements.catalog
+    val catalog get() = c.movements.current()
 
     companion object {
         /** Fixed object id of the profile singleton on the wire (protocol §6). */

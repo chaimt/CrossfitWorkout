@@ -71,13 +71,14 @@ fun interface Sleeper {
  */
 class CloudLlmParser(
     private val config: CloudParserConfig,
-    catalog: MovementCatalog,
+    private val catalog: MovementCatalog,
     private val http: HttpTransport,
     private val ids: IdSource = IdSource.RANDOM,
     private val sleeper: Sleeper = Sleeper.REAL,
 ) : WorkoutParser {
     override val id: String = "cloud:${config.model}"
-    private val systemPrompt = SystemPrompt.build(catalog)
+    /** Built per parse so movements learned from saved workouts reach the prompt (REQ-DM12). */
+    private fun systemPrompt(): String = SystemPrompt.build(catalog)
 
     /** Request body, exposed for tests and token counting. */
     fun buildRequestBody(input: ParseInput): JsonObject = buildJsonObject {
@@ -88,7 +89,7 @@ class CloudLlmParser(
         putJsonArray("system") {
             addJsonObject {
                 put("type", "text")
-                put("text", systemPrompt)
+                put("text", systemPrompt())
                 putJsonObject("cache_control") { put("type", "ephemeral") }
             }
         }

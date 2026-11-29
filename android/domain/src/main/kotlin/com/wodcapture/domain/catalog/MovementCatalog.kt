@@ -37,28 +37,37 @@ private data class CatalogFile(val schemaVersion: Int, val kind: String, val ite
 /**
  * Movement catalog lookup. Unknown movements are allowed as free text and never block a
  * workout (REQ-DM12); lookups therefore return `null` rather than failing.
+ *
+ * The bundled `shared/movements.json` is only the seed (REQ-DM12): user movements added from
+ * Review or the manual builder live in Room (`custom_movements`) and are merged via
+ * [withCustom], so the library grows with the athlete's boards.
  */
-class MovementCatalog(val movements: List<Movement>) {
-    private val byId = movements.associateBy { it.id }
+open class MovementCatalog(open val movements: List<Movement>) {
+    // Lazy: subclasses may override `movements` with state that is not assigned until after the
+    // super-constructor runs; resolving eagerly here would NPE during construction (crash on
+    // Review open via RefreshingCatalog in PlanCompiler).
+    private val byId: Map<String, Movement> by lazy { movements.associateBy { it.id } }
 
     /** Unambiguous aliases and names, lower-cased, mapped to the movement. */
-    private val byAlias: Map<String, Movement> = buildMap {
-        for (m in movements) {
-            put(m.name.lowercase(), m)
-            for (a in m.aliases) if (a !in m.ambiguousAliases) putIfAbsent(a.lowercase(), m)
+    private val byAlias: Map<String, Movement> by lazy {
+        buildMap {
+            for (m in movements) {
+                put(m.name.lowercase(), m)
+                for (a in m.aliases) if (a !in m.ambiguousAliases) putIfAbsent(a.lowercase(), m)
+            }
         }
     }
 
-    fun byId(id: String?): Movement? = id?.let { byId[it] }
+    open fun byId(id: String?): Movement? = id?.let { byId[it] }
 
     /** Resolves a board token through names and unambiguous aliases only (REQ-AX15). */
-    fun lookup(token: String): Movement? = byAlias[token.trim().lowercase()]
+    open fun lookup(token: String): Movement? = byAlias[token.trim().lowercase()]
 
     /**
      * Shortest unambiguous alias that is shorter than the name; used when a display line would
      * exceed the watch width (REQ-SY06 explicit shortening shown in preview).
      */
-    fun shortName(id: String?): String? {
+    open fun shortName(id: String?): String? {
         val m = byId(id) ?: return null
         return m.aliases.filter { it !in m.ambiguousAliases && it.length < m.name.length }
             .minByOrNull { it.length }

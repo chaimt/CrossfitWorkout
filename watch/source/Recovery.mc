@@ -37,13 +37,31 @@ module Recovery {
             Checkpoint.clear(kv);
             return null;
         }
-        var sid = U.str(ck, "sid") as String;
-        var sel = U.arr(ck, "sel") as Array;
-        var cur = U.num(ck, "cur") as Number;
+        var sid = U.str(ck, "sid");
+        var sel = U.arr(ck, "sel");
+        var cur = U.num(ck, "cur");
         var entries = U.arr(ck, "ent");
         entries = entries == null ? [] : entries.slice(0, null);
-        var parts = plan["p"] as Array;
-        var cl = U.arr(ck, "cl") as Array;
+        var parts = U.arr(plan, "p");
+        var cl = U.arr(ck, "cl");
+        // A checkpoint or snapshot stranded by an older build (or a torn
+        // write the hash check did not catch) must never crash a launch
+        // (REQ-WO05): drop it and start clean.
+        if (sid == null || sel == null || cur == null || parts == null || cl == null
+                || cl.size() < 6 || !(parts instanceof Array)) {
+            Checkpoint.clear(kv);
+            kv.del("snap");
+            return null;
+        }
+        for (var _i = 0; _i < sel.size(); _i++) {
+            if (!(sel[_i] instanceof Number) || (sel[_i] as Number) < 0
+                    || (sel[_i] as Number) >= parts.size()
+                    || !(parts[sel[_i] as Number] instanceof Dictionary)) {
+                Checkpoint.clear(kv);
+                kv.del("snap");
+                return null;
+            }
+        }
         var state = cl[0] as Number;
         var resume = cl[1] as Number;
         var activeMs = cl[2] as Number;

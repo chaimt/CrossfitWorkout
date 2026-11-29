@@ -53,7 +53,42 @@ module Outbox {
 
     function entries(kv as Kv) as Array {
         var ob = kv.get("ob");
-        return ob instanceof Array ? ob : [];
+        if (!(ob instanceof Array)) {
+            return [];
+        }
+        // Malformed entries (stranded by an older build or a torn write) are
+        // dropped with the cleaned queue written back, so stored data can
+        // never crash a launch (REQ-WO05). Nine columns is the legacy shape
+        // upgraded by freezeGenerations; anything shorter is corruption.
+        // A valid entry is [mid:String, type:String, oid:String, rev:Number,
+        // ts:Number, state:Number, tries:Number, next:Number, sent:Number].
+        var clean = [];
+        for (var i = 0; i < (ob as Array).size(); i++) {
+            var e = (ob as Array)[i];
+            if (_validEntry(e)) {
+                clean.add(e);
+            }
+        }
+        if (clean.size() != (ob as Array).size()) {
+            kv.put("ob", clean);
+        }
+        return clean;
+    }
+
+    //! Entry-shape guard: every element the launch path casts must have the
+    //! expected type, so a corrupt entry degrades to "not queued", never IQ!.
+    function _validEntry(e) as Boolean {
+        if (!(e instanceof Array) || (e as Array).size() < 9) {
+            return false;
+        }
+        var row = e as Array;
+        if (!(row[OB_MID] instanceof String) || !(row[OB_TYPE] instanceof String)
+                || !(row[OB_OID] instanceof String)) {
+            return false;
+        }
+        return (row[OB_REV] instanceof Number) && (row[OB_TS] instanceof Number)
+            && (row[OB_STATE] instanceof Number) && (row[OB_TRIES] instanceof Number)
+            && (row[OB_NEXT] instanceof Number) && (row[OB_SENT] instanceof Number);
     }
 
     function _save(kv as Kv, ob as Array) as Boolean {

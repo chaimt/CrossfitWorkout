@@ -312,3 +312,39 @@ function testReconnectRestartsWaitingUploadsWithRateLimit(logger as Test.Logger)
     Test.assert(Outbox.next(kv, 1303) == null);
     return true;
 }
+
+(:test)
+function testLaunchSkipsCorruptStoredRows(logger as Test.Logger) as Boolean {
+    var kv = new MemKv();
+    // Well-formed inbox plan plus stranded rows: short, wrong types, non-row.
+    Fx.eqs("ok", Inbox.put(kv, "10000000-0000-4000-8000-000000000001", 2, Fx.plan(), 1, 100000)[0] as String);
+    var ix = kv.get("ix") as Array;
+    ix.add(["short"]);
+    ix.add([42, "rev", "recv", "title", "date", "parts", "bytes", "tz"]);
+    ix.add("not-a-row");
+    kv.put("ix", ix);
+    Test.assertEqual(1, Inbox.index(kv).size());
+    Test.assertEqual(1, (kv.get("ix") as Array).size());
+    // History: one valid row plus short and mistyped rows.
+    History.add(kv, "ok-row", History.KIND_RESULT, "T", "A", 1, "1:00", "completed", {"id" => "ok-row"});
+    var hx = kv.get("hx") as Array;
+    hx.add(["short"]);
+    hx.add(["ok-row", "r", "T", "A", "not-a-t0", "1:00", "not-a-bool", "bytes", "completed"]);
+    kv.put("hx", hx);
+    Test.assertEqual(1, History.rows(kv).size());
+    // Outbox: one valid entry plus short and mistyped rows.
+    Outbox.enqueue(kv, "result.put", "ok-row", 1, "m1", 1000);
+    var ob = kv.get("ob") as Array;
+    ob.add(["short"]);
+    ob.add(["m2", "result.put", "other", "rev", 1001, 0, 0, 1001, 1001]);
+    kv.put("ob", ob);
+    Test.assertEqual(1, Outbox.entries(kv).size());
+    Test.assertEqual(1, Outbox.pendingCount(kv));
+    // Launch-shaped reads over the cleaned store must not throw.
+    Test.assert(Inbox.todayRow(kv, "2026-11-12") != null || Inbox.todayRow(kv, "2026-11-12") == null);
+    Inbox.futureRows(kv, "2026-11-12");
+    History.unsent(kv);
+    History.bytes(kv);
+    Inbox.bytes(kv);
+    return true;
+}

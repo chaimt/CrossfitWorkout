@@ -2,6 +2,7 @@ package com.wodcapture.app.data
 
 import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.AutoMigration
 import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -87,6 +88,25 @@ data class DedupeEntity(
 
 @Entity(tableName = "sessions")
 data class SessionEntity(@PrimaryKey val id: String, val planId: String, val sessionJson: String, val rawJson: String)
+
+/**
+ * User-added movement library (REQ-DM12): entries the seed catalog did not know, derived from a
+ * workout the athlete saved/converted. Seed IDs stay stable (REQ-DM20); custom IDs are
+ * snake_case of the name, unique at insert time.
+ */
+@Entity(tableName = "custom_movements")
+data class CustomMovementEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val aliasesJson: String = "[]",
+    val category: String = "other",
+    val measure: String = "reps",
+    val measuresJson: String = "[]",
+    val loadable: String = "optional",
+    val implement: String = "none",
+    val side: String? = null,
+    val createdAt: Long,
+)
 
 /** Results from an older pairing awaiting explicit import-or-discard (REQ-DM27). */
 @Entity(tableName = "quarantine")
@@ -194,6 +214,12 @@ interface WodDao {
     @Query("SELECT * FROM dedupe WHERE kind = :kind AND objectId = :id") fun dedupe(kind: String, id: String): DedupeEntity?
 
     @Upsert fun upsertSession(s: SessionEntity)
+
+    @Upsert fun upsertCustomMovement(m: CustomMovementEntity)
+    @Upsert fun upsertCustomMovements(m: List<CustomMovementEntity>)
+    @Query("SELECT * FROM custom_movements ORDER BY name COLLATE NOCASE ASC") fun customMovements(): List<CustomMovementEntity>
+    @Query("SELECT COUNT(*) FROM custom_movements WHERE id = :id") fun customMovementCount(id: String): Int
+
     @Insert fun insertQuarantine(q: QuarantineEntity)
     /** Watch retries resend identical payloads; the quarantine keeps one copy of each. */
     @Query("SELECT COUNT(*) FROM quarantine WHERE rawJson = :raw") fun quarantineCount(raw: String): Int
@@ -224,6 +250,7 @@ interface WodDao {
     @Query("DELETE FROM parse_jobs") fun wipeJobs()
     @Query("DELETE FROM results") fun wipeResults()
     @Query("DELETE FROM sessions") fun wipeSessions()
+    @Query("DELETE FROM custom_movements") fun wipeCustomMovements()
     @Query("DELETE FROM plans") fun wipePlans()
     @Query("DELETE FROM chunk_transfers") fun wipeChunks()
     @Query("DELETE FROM quarantine") fun wipeQuarantine()
@@ -231,13 +258,15 @@ interface WodDao {
 }
 
 @Database(
+    version = 2,
     entities = [
         WorkoutEntity::class, WorkoutRevisionEntity::class, ParseJobEntity::class, ResultEntity::class,
-        DedupeEntity::class, SessionEntity::class, QuarantineEntity::class, OutboxEntity::class,
+        DedupeEntity::class, SessionEntity::class, CustomMovementEntity::class,
+        QuarantineEntity::class, OutboxEntity::class,
         PlanEntity::class, ChunkTransferEntity::class,
     ],
-    version = 1,
     exportSchema = true,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
 abstract class WodDatabase : RoomDatabase() {
     abstract fun dao(): WodDao
