@@ -139,7 +139,15 @@ module Recovery {
                 segs = Edits.apply(part, e);
             }
             var prog = new Program(segs == null ? [] : segs);
-            var m = new MetconRun(part, prog);
+            var runPart = part;
+            if (e != null && e.hasKey("mv0")) {
+                // The start station is a run-only offset: replay it on a copy
+                // so the snapshot keeps the compiled station order.
+                var c = U.copyDict(part);
+                c.put("mv0", e.get("mv0"));
+                runPart = c;
+            }
+            var m = new MetconRun(runPart, prog);
             var ev = U.arr(ck, "ev");
             if (ev != null) {
                 m.movementMode = U.flag(ck, "mvm", m.movementMode);

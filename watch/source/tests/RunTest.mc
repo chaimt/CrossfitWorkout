@@ -96,6 +96,43 @@ function testMovementModeChipper(logger as Test.Logger) as Boolean {
 }
 
 (:test)
+function testMovementModeStartStationLoops(logger as Test.Logger) as Boolean {
+    // Busy gym (owner request 2026-11-29): start mid-list, LAP order loops
+    // from there while the clock keeps running; a full pass back to the
+    // start station counts one round.
+    var part = Fx.metcon("for_time", [Fx.seg("open", 0, 0)]);
+    part["trk"] = "mv";
+    part["mv"] = ["50 cal row", "40 wall balls", "30 T2B"];
+    part["mv0"] = 1;
+    var run = new MetconRun(part, new Program(part["seg"] as Array));
+    Test.assertEqual(1, run.startMove);
+    Fx.eqs("40 wall balls", run.currentMove());
+    Fx.eqs("30 T2B", run.nextMove());
+    run.lap(60000, 0);
+    Fx.eqs("30 T2B", run.currentMove());
+    run.lap(120000, 0);
+    Fx.eqs("50 cal row", run.currentMove());
+    run.lap(180000, 0);
+    // Loops T2B -> row -> wall balls: one full pass back to the start.
+    Test.assertEqual(1, run.rounds);
+    Test.assertEqual(1, run.moveIndex);
+    run.undo(190000);
+    Test.assertEqual(0, run.rounds);
+    Test.assertEqual(0, run.moveIndex);
+    // Checkpoint recovery replays the same offset order.
+    var again = Fx.metcon("for_time", [Fx.seg("open", 0, 0)]);
+    again["trk"] = "mv";
+    again["mv"] = ["50 cal row", "40 wall balls", "30 T2B"];
+    again["mv0"] = 1;
+    var back = new MetconRun(again, new Program(again["seg"] as Array));
+    back.restore(run.events);
+    Test.assertEqual(0, back.rounds);
+    Test.assertEqual(0, back.moveIndex);
+    Fx.eqs("50 cal row", back.currentMove());
+    return true;
+}
+
+(:test)
 function testConstantAmrapRepeatsLastRound(logger as Test.Logger) as Boolean {
     // H10-style AMRAP: the phone compiles one 30-rep template plus rrc:true.
     var part = Fx.metcon("amrap", [Fx.seg("work", 600, 0)]);
@@ -233,6 +270,23 @@ function testNoRestAfterFinalSetAndBestLoad(logger as Test.Logger) as Boolean {
     var sc = Score.measuredStrength(Fx.strengthPart(), run);
     Test.assertEqual(100.0, sc["v"]);
     Fx.eqs("kg", sc["u"] as String);
+    return true;
+}
+
+(:test)
+function testPartialRepsLoggedFromPauseMenu(logger as Test.Logger) as Boolean {
+    var run = Fx.squats();
+    // Target is 3 reps: logging 2 via the "Log reps done" path records a
+    // partial at the displayed load and starts rest at the press.
+    Test.assert(run.logWith(5000, 2, 100.0, "partial"));
+    var row = run.lastLog() as Array;
+    Test.assertEqual(2, row[SR_REPS]);
+    Test.assertEqual(100, row[SR_LOAD]);
+    Fx.eqs("partial", row[SR_STATUS] as String);
+    Test.assert(run.resting());
+    Test.assertEqual(1, run.doneCount());
+    // A partial never counts towards the best completed load.
+    Test.assertEqual(-1.0, run.bestLoad());
     return true;
 }
 

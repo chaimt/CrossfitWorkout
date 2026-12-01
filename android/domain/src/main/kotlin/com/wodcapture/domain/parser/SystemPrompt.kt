@@ -8,7 +8,7 @@ import com.wodcapture.domain.catalog.MovementCatalog
  * per-request data so prompt caching applies; bump [VERSION] whenever the text changes.
  */
 object SystemPrompt {
-    const val VERSION = "wod-parse-v2"
+    const val VERSION = "wod-parse-v3"
 
     fun build(catalog: MovementCatalog): String = buildString {
         append(INSTRUCTIONS.trimIndent()).append("\n\n")

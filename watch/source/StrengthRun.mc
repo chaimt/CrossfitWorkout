@@ -7,6 +7,9 @@
 //  * One-press logging (REQ-WS02): a set whose reps and load are numeric
 //    (`r` present, and `w.v` present or bodyweight) is logged as displayed;
 //    otherwise needsEntry() is true and the UI collects values first.
+//    Partial reps (owner request 2026-11-29): the pause menu offers "Log
+//    reps done" with 0..target-1 reps prefilled to target-1; the set is
+//    logged at the displayed load with status partial.
 //  * Rest (REQ-WS03): starts at the completion *button event* time, even
 //    when entry delays the log; counts down, then overtime until START/LAP.
 //    Cues at 10 s and 0 (REQ-WC02). No rest after the final set unless the

@@ -3,8 +3,8 @@
 //
 // Menus and screens around a running session:
 //   * pause menu (REQ-WM12, WS04, WM09): Resume / Finish / Stop early /
-//     Undo / tracking mode / strength set actions / Discard session (two
-//     presses);
+//     Undo / tracking mode / strength set actions (incl. "Log reps done"
+//     partial reps, REQ-WS02) / Discard session (two presses);
 //   * exit dialog (REQ-WN07): Finish incomplete / Resume / Discard session;
 //   * result screen (REQ-WE06): Save first (fewest presses, REQ-TS12),
 //     editable score, level toggle, loads for loaded items, Discard score;
@@ -38,6 +38,12 @@ module RunMenus {
         }
         var sr = s.strength;
         if (sr != null) {
+            if (sr.currentSet() != null && !sr.isFinished() && !sr.buildToMax) {
+                var cs = sr.currentSet() as Dictionary;
+                if (!sr.resting() && !sr.needsEntry() && StrengthRun.targetReps(cs) > 0) {
+                    menu.addItem(new WatchUi.MenuItem("Log reps done", "Partial set", :partial, null));
+                }
+            }
             if (sr.lastLog() != null) {
                 menu.addItem(new WatchUi.MenuItem("Edit last set", StrengthView.rowText(sr.lastLog() as Array), :edit, null));
                 menu.addItem(new WatchUi.MenuItem("Status last set", (sr.lastLog() as Array)[SR_STATUS] as String,
@@ -104,6 +110,9 @@ class PauseDelegate extends WatchUi.Menu2InputDelegate {
             _s.editLastSet(row[SR_REPS] as Number, (row[SR_LOAD] as Number or Float).toFloat(), next);
             item.setSubLabel(next);
             WatchUi.requestUpdate();
+        } else if (id == :partial) {
+            WatchUi.popView(WatchUi.SLIDE_IMMEDIATE);
+            PartialSet.start(_s);
         } else if (id == :undoSet) {
             _s.undoSet();
             WatchUi.popView(WatchUi.SLIDE_DOWN);

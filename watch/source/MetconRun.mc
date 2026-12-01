@@ -9,7 +9,10 @@
 //
 // Tracking (REQ-WM09, protocol `trk`): "round" mode = LAP adds a round;
 // "mv" (movement) mode = LAP advances to the next movement and a full pass
-// of the movement list counts one round. Timer-driven formats (EMOM,
+// of the movement list counts one round. A pre-start "Start at" station
+// (`edt.mv0`, owner request 2026-11-29) starts mid-list when equipment is
+// busy; LAP order loops from there and a full pass back to the start
+// station counts one round. Timer-driven formats (EMOM,
 // Tabata, intervals) count rounds from the clock; LAP there only records
 // a split marker.
 //
@@ -44,6 +47,10 @@ class MetconRun {
     // Replayed counts.
     var rounds as Number = 0;
     var moveIndex as Number = 0;
+    //! Pre-start station offset into `moves` (REQ-WM09 `edt.mv0`, owner
+    //! request 2026-11-29): the athlete starts mid-list when equipment is
+    //! busy; LAP order loops from there and a full pass back counts a round.
+    var startMove as Number = 0;
     var finishMs as Number = -1;
     var cappedAtMs as Number = -1;
     //! The part ends in an open count-up segment (Finish = completion).
@@ -57,6 +64,12 @@ class MetconRun {
         var mv = U.arr(part, "mv");
         moves = mv == null ? [] : mv;
         movementMode = U.eq(U.str(part, "trk"), "mv") && moves.size() > 0;
+        var sm = U.num(part, "mv0");
+        startMove = sm == null ? 0 : sm;
+        if (startMove < 0 || startMove >= moves.size()) {
+            startMove = 0;
+        }
+        moveIndex = startMove;
         roundReps = U.arr(part, "rr");
         repeatLastRound = U.bool(part, "rrc") == true;
         var rnd = U.num(part, "rnd");
@@ -134,7 +147,7 @@ class MetconRun {
     //! winning an exact tie against the cap.
     function _replay() as Void {
         rounds = 0;
-        moveIndex = 0;
+        moveIndex = startMove;
         finishMs = -1;
         cappedAtMs = -1;
         _stack = [] as Array<Number>;
@@ -163,6 +176,8 @@ class MetconRun {
                 _stack.add(1);
                 if (moveIndex >= moves.size()) {
                     moveIndex = 0;
+                }
+                if (moveIndex == startMove) {
                     rounds += 1;
                 }
             }
@@ -183,11 +198,17 @@ class MetconRun {
         _stack = _stack.slice(0, n - 1);
         if (kind == 0) {
             rounds -= 1;
-        } else if (moveIndex > 0) {
+        } else if (rounds > 0 || moveIndex != startMove) {
+            // The undone LAP moved moveIndex forward (possibly wrapping a
+            // full pass back to startMove and counting a round): step back
+            // and uncount the round when the step crosses the start station.
+            if (moveIndex == startMove && rounds > 0) {
+                rounds -= 1;
+            }
             moveIndex -= 1;
-        } else if (rounds > 0) {
-            rounds -= 1;
-            moveIndex = moves.size() - 1;
+            if (moveIndex < 0) {
+                moveIndex = moves.size() - 1;
+            }
         }
     }
 
@@ -196,7 +217,7 @@ class MetconRun {
         if (!countsManually()) {
             return -1;
         }
-        return (rounds > 0 || moveIndex > 0) ? 0 : -1;
+        return (rounds > 0 || moveIndex != startMove) ? 0 : -1;
     }
 
     //! Status for the Result (protocol section 5 `st`). `timerEnded` is true

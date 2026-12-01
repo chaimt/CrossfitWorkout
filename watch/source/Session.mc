@@ -204,10 +204,19 @@ class Session {
             strength = new StrengthRun(part, u == null ? Settings.unit() : u);
         } else {
             var e = edits.get(selected[cur]);
-            var segs = e instanceof Dictionary ? Edits.apply(part, e) : U.arr(part, "seg");
+            var edt = e instanceof Dictionary ? e : null;
+            var segs = edt != null ? Edits.apply(part, edt) : U.arr(part, "seg");
             var p = new Program(segs == null ? [] : segs);
             prog = p;
-            var m = new MetconRun(part, p);
+            var runPart = part;
+            if (edt != null && edt.hasKey("mv0")) {
+                // The start station is a run-only offset: replay it on a copy
+                // so the frozen snapshot keeps the compiled station order.
+                var c = U.copyDict(part);
+                c.put("mv0", edt.get("mv0"));
+                runPart = c;
+            }
+            var m = new MetconRun(runPart, p);
             m.maxEvents = ResultBuilder.eventLimit(plan, part);
             metcon = m;
         }

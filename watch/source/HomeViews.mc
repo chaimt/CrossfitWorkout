@@ -309,6 +309,34 @@ class PartMenu extends WatchUi.Menu2 {
     var part as Dictionary;
     var fields as Array<FieldSpec>;
 
+    //! Saved start-station index in `planMenu` run edits (0 = first).
+    static function savedStart(planMenu as PlanMenu, i as Number, p as Dictionary) as Number {
+        return _savedStart(planMenu, i, p);
+    }
+
+    static function _savedStart(planMenu as PlanMenu, i as Number, p as Dictionary) as Number {
+        var e = planMenu.edits.get(i);
+        if (!(e instanceof Dictionary) || !e.hasKey("mv0")) {
+            return 0;
+        }
+        var mv = U.arr(p, "mv");
+        var size = mv == null ? 0 : mv.size();
+        var v = U.asNum(e.get("mv0"));
+        if (v == null || v < 0 || v >= size) {
+            return 0;
+        }
+        return v;
+    }
+
+    //! Short name of station `idx` (0 = first, the default).
+    static function _startName(p as Dictionary, idx as Number) as String {
+        var mv = U.arr(p, "mv");
+        if (mv == null || idx <= 0 || idx >= mv.size()) {
+            return "1st";
+        }
+        return (idx + 1).format("%d") + ": " + U.head(mv[idx] as String, 14);
+    }
+
     function initialize(planMenu as PlanMenu, i as Number) {
         owner = planMenu;
         index = i;
@@ -320,6 +348,16 @@ class PartMenu extends WatchUi.Menu2 {
             addItem(new WatchUi.IconMenuItem("Manual timer", "no automatic movement/interrupt/rest cues", :none, new HomeMenuIcon(PlanMenu.iconFor(part)), null));
         }
         fields = Edits.fields(part);
+        if (U.eq(U.str(part, "trk"), "mv") && U.arr(part, "mv") != null
+                && (U.arr(part, "mv") as Array).size() > 1
+                && U.eq(U.str(part, "mode"), "for_time")) {
+            // Busy gym: pick the station to start on and loop around
+            // (REQ-WM09, owner request 2026-11-29); the athlete's LAP order
+            // loops from there while the clock keeps running.
+            var startIdx = _savedStart(planMenu, i, part);
+            addItem(new WatchUi.IconMenuItem("Start at", _startName(part, startIdx), :startAt,
+                new HomeMenuIcon(Rez.Drawables.MenuSettings), null));
+        }
         var e = planMenu.edits.get(i);
         for (var f = 0; f < fields.size(); f++) {
             var spec = fields[f];
@@ -353,6 +391,58 @@ class PartMenu extends WatchUi.Menu2 {
         }
         WatchUi.requestUpdate();
     }
+
+    //! Stores the chosen start station for a movement-mode part (REQ-WM09
+    //! `edt.mv0`, owner request 2026-11-29); 0 clears back to the first one.
+    //! Returns the short name shown in the row.
+    function setStartMove(idx as Number) as String {
+        var mv = U.arr(part, "mv");
+        var n = mv == null ? 0 : mv.size();
+        if (n == 0) {
+            return "";
+        }
+        var e = owner.edits.get(index);
+        var d = e instanceof Dictionary ? e : {};
+        if (idx <= 0) {
+            if (d.hasKey("mv0")) {
+                var c = U.copyDict(d);
+                c.remove("mv0");
+                d = c;
+            }
+        } else {
+            d.put("mv0", idx);
+        }
+        owner.edits.put(index, d);
+        var i = findItemById(:startAt);
+        if (i >= 0) {
+            var item = getItem(i);
+            if (item != null) {
+                item.setSubLabel(startName(idx));
+            }
+        }
+        WatchUi.requestUpdate();
+        return startName(idx);
+    }
+
+    //! Short name of station `idx` (0 = first, the default).
+    function startName(idx as Number) as String {
+        return PartMenu._startName(part, idx);
+    }
+
+    //! Saved start-station index in this run's edits (0 = first).
+    function startMove() as Number {
+        var e = owner.edits.get(index);
+        if (!(e instanceof Dictionary) || !e.hasKey("mv0")) {
+            return 0;
+        }
+        var v = U.asNum(e.get("mv0"));
+        var n = U.arr(part, "mv");
+        var size = n == null ? 0 : n.size();
+        if (v == null || v < 0 || v >= size) {
+            return 0;
+        }
+        return v;
+    }
 }
 
 class PartDelegate extends WatchUi.Menu2InputDelegate {
@@ -370,6 +460,8 @@ class PartDelegate extends WatchUi.Menu2InputDelegate {
         if (id == :start) {
             CoachUi.start(_menu.owner.plan, [_menu.index] as Array<Number>, _menu.owner.edits,
                 _menu.owner.restartOf);
+        } else if (id == :startAt) {
+            StartStation.open(_menu);
         } else if (id instanceof Number) {
             _field = id;
             var spec = _menu.fields[id];
@@ -386,6 +478,51 @@ class PartDelegate extends WatchUi.Menu2InputDelegate {
         if (_field >= 0) {
             _menu.setField(_field, value);
         }
+    }
+}
+
+//! Station picker for a movement-mode For Time part (REQ-WM09, owner request
+//! 2026-11-29): start mid-list when equipment is busy; LAP order loops from
+//! the chosen station while the clock keeps running.
+class StartStationMenu extends WatchUi.Menu2 {
+
+    var target as PartMenu;
+
+    function initialize(menu as PartMenu) {
+        target = menu;
+        Menu2.initialize({:title => "Start at"});
+        var mv = U.arr(menu.part, "mv");
+        var n = mv == null ? 0 : mv.size();
+        for (var i = 0; i < n; i++) {
+            var line = (i + 1).format("%d") + ": " + (mv[i] as String);
+            addItem(new WatchUi.MenuItem(line, i == 0 ? "default" : null, i, null));
+        }
+    }
+}
+
+class StartStationDelegate extends WatchUi.Menu2InputDelegate {
+
+    private var _menu as StartStationMenu;
+
+    function initialize(menu as StartStationMenu) {
+        Menu2InputDelegate.initialize();
+        _menu = menu;
+    }
+
+    function onSelect(item as WatchUi.MenuItem) as Void {
+        var id = item.getId();
+        if (id instanceof Number) {
+            _menu.target.setStartMove(id);
+            WatchUi.popView(WatchUi.SLIDE_RIGHT);
+        }
+    }
+}
+
+module StartStation {
+
+    function open(menu as PartMenu) as Void {
+        var m = new StartStationMenu(menu);
+        WatchUi.pushView(m, new StartStationDelegate(m), WatchUi.SLIDE_LEFT);
     }
 }
 

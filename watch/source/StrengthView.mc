@@ -9,6 +9,7 @@
 //   Rest screen: countdown, then "+0:12" overtime until START / LAP, and a
 //                preview of the next set (REQ-WS03).
 //   UP / DOWN:   set list page.  Hold UP: pause + strength menu.
+//   Pause menu "Log reps done" logs the displayed set short (partial).
 //
 import Toybox.Activity;
 import Toybox.Graphics;
@@ -367,6 +368,49 @@ class SetEntry {
             session.editLastSet(reps, load, status);
         } else {
             session.logSetWith(reps, load, "done");
+        }
+        WatchUi.requestUpdate();
+    }
+}
+
+//! Partial reps for the displayed set (owner request 2026-11-29): stop a
+//! set of 10 after 6 without editing afterwards. Opens from the pause menu
+//! ("Log reps done"); the load stays the displayed weight and the short set
+//! is logged as partial.
+class PartialSet {
+
+    var session as Session;
+    var reps as Number = 0;
+
+    static function start(s as Session) as Void {
+        var sr = s.strength;
+        if (sr == null) {
+            return;
+        }
+        var e = new PartialSet(s);
+        e.begin();
+    }
+
+    function initialize(s as Session) {
+        session = s;
+    }
+
+    function begin() as Void {
+        var sr = session.strength as StrengthRun;
+        var set = sr.currentSet() as Dictionary;
+        var target = StrengthRun.targetReps(set);
+        if (target <= 0) {
+            return;
+        }
+        reps = target > 1 ? target - 1 : 0;
+        NumPicker.open(PickerSpec.count("Reps done", target - 1), reps, method(:onReps));
+    }
+
+    function onReps(value as Number) as Void {
+        var sr = session.strength as StrengthRun;
+        var load = sr.displayLoad();
+        if (load != null) {
+            session.logSetWith(value, load, "partial");
         }
         WatchUi.requestUpdate();
     }
