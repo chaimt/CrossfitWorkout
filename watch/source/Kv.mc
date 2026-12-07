@@ -18,7 +18,13 @@ class Kv {
     }
 
     function get(key as String) {
-        return Application.Storage.getValue(key);
+        try {
+            return Application.Storage.getValue(key);
+        } catch (e) {
+            // Missing/full/corrupt store entries must degrade to "absent",
+            // never an IQ! crash during launch (REQ-WO05).
+            return null;
+        }
     }
 
     //! Writes `value`; false when the store refused it.
@@ -32,7 +38,10 @@ class Kv {
     }
 
     function del(key as String) as Void {
-        Application.Storage.deleteValue(key);
+        try {
+            Application.Storage.deleteValue(key);
+        } catch (ignored) {
+        }
     }
 }
 

@@ -46,7 +46,11 @@ class HomeMenu extends WatchUi.Menu2 {
 
     function _today() as String {
         var row = Inbox.todayRow(CoachApp.instance().kv, Fmt.today());
-        return row == null ? "No workout" : row[IX_TITLE] as String;
+        if (row == null) {
+            return "No workout";
+        }
+        var t = row[IX_TITLE];
+        return t instanceof String ? t : "Workout";
     }
 
     function _future() as String {
@@ -67,11 +71,14 @@ class HomeMenu extends WatchUi.Menu2 {
     function _sync() as String {
         var app = CoachApp.instance();
         var n = Outbox.pendingCount(app.kv);
-        var link = app.link;
-        if (link != null && link.lastError != null && n > 0) {
-            return n.format("%d") + " pending - " + link.lastError;
+        if (n == 0) {
+            return "All sent";
         }
-        return n == 0 ? "All sent" : n.format("%d") + " pending";
+        var link = app.link;
+        if (link != null && link.lastError != null) {
+            return n.format("%d") + " pending";
+        }
+        return n.format("%d") + " pending";
     }
 }
 
@@ -526,17 +533,31 @@ module StartStation {
     }
 }
 
-//! Native icon rows provide a bounded drawing area for this bitmap.
+//! Native icon rows provide a bounded drawing area for this bitmap. The draw
+//! path must never throw: it runs after getInitialView, so an exception
+//! here is an IQ! crash rather than the launch-error screen (REQ-WO05).
 class HomeMenuIcon extends WatchUi.Drawable {
-    private var _bitmap as Graphics.BitmapType;
+    private var _bitmap = null as Graphics.BitmapType?;
 
     function initialize(resource as ResourceId) {
         Drawable.initialize({});
-        _bitmap = WatchUi.loadResource(resource) as Graphics.BitmapType;
+        try {
+            _bitmap = WatchUi.loadResource(resource) as Graphics.BitmapType;
+        } catch (e) {
+            _bitmap = null;
+        }
     }
 
     function draw(dc as Graphics.Dc) as Void {
-        dc.drawBitmap((dc.getWidth() - _bitmap.getWidth()) / 2,
-            (dc.getHeight() - _bitmap.getHeight()) / 2, _bitmap);
+        try {
+            var b = _bitmap;
+            if (b == null) {
+                return;
+            }
+            var x = ((dc.getWidth() - b.getWidth()) / 2).toNumber();
+            var y = ((dc.getHeight() - b.getHeight()) / 2).toNumber();
+            dc.drawBitmap(x, y, b);
+        } catch (ignored) {
+        }
     }
 }

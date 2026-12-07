@@ -20,43 +20,187 @@ module WireSize {
 
     const MAX_MESSAGE = 4096;
 
-    //! Compact-JSON UTF-8 byte length of `v`.
+    //! Compact-JSON UTF-8 byte length of `v`. Recursion-free: the stack
+    //! here is an explicit work list of pending child values, so deeply
+    //! nested phone input cannot overflow the device call stack (REQ-WO05).
+    //! Comma/colon/bracket bytes are counted eagerly (never via a
+    //! parallel flag array that can drift out of sync with the values).
     function size(v) as Number {
+        var total = _atomSize(v);
+        if (!(v instanceof Array) && !(v instanceof Dictionary)) {
+            return total;
+        }
+        // Each entry: [container, nextChildIndex]. Children are sized via
+        // _atomSize; nested containers are pushed and counted on entry.
+        var stack = [];
+        var idx = [];
+        stack.add(v);
+        idx.add(0);
+        // Count the outermost brackets once.
+        total = 2;
+        while (stack.size() > 0) {
+            var top = stack.size() - 1;
+            var c = stack[top];
+            var i = idx[top];
+            if (c instanceof Array) {
+                var a = c as Array;
+                if (i < a.size()) {
+                    idx[top] = i + 1;
+                    if (i > 0) {
+                        total += 1;
+                    }
+                    var e = a[i];
+                    total += _atomSize(e);
+                    _pushContainer(stack, idx, e);
+                } else {
+                    stack = stack.slice(0, top);
+                    idx = idx.slice(0, top);
+                }
+            } else {
+                var d = c as Dictionary;
+                var keys = d.keys();
+                if (i < keys.size()) {
+                    idx[top] = i + 1;
+                    if (i > 0) {
+                        total += 1;
+                    }
+                    // "key":value -> quoted key + colon + value
+                    total += stringSize(keys[i] as String) + 1;
+                    var val = d.get(keys[i]);
+                    total += _atomSize(val);
+                    _pushContainer(stack, idx, val);
+                } else {
+                    stack = stack.slice(0, top);
+                    idx = idx.slice(0, top);
+                }
+            }
+        }
+        return total;
+    }
+
+    //! Brackets/quotes/scalars for one value, excluding children of
+    //! containers (those are walked by size()/exceeds()). Nested containers
+    //! contribute their own brackets when pushed.
+    function _atomSize(v) as Number {
         if (v == null) {
             return 4;
         }
         if (v instanceof String) {
-            return stringSize(v);
+            return stringSize(v as String);
         }
         if (v instanceof Boolean) {
-            return v ? 4 : 5;
+            return (v as Boolean) ? 4 : 5;
         }
         if (v instanceof Number) {
-            return v.format("%d").length();
+            return (v as Number).format("%d").length();
         }
         if (v instanceof Long) {
-            return v.toString().length();
+            return (v as Long).toString().length();
         }
         if (v instanceof Float || v instanceof Double) {
-            return realText(v.toFloat()).length();
+            return realText((v as Float).toFloat()).length();
         }
-        if (v instanceof Array) {
-            var n = 2;
-            for (var i = 0; i < v.size(); i++) {
-                n += size(v[i]) + (i > 0 ? 1 : 0);
-            }
-            return n;
-        }
-        if (v instanceof Dictionary) {
-            var keys = v.keys();
-            var n = 2;
-            for (var i = 0; i < keys.size(); i++) {
-                n += size(keys[i]) + 1 + size(v.get(keys[i])) + (i > 0 ? 1 : 0);
-            }
-            return n;
+        if (v instanceof Array || v instanceof Dictionary) {
+            return 2;
         }
         // Unknown types are not allowed on the wire; count them generously.
         return 16;
+    }
+
+    //! Push a nested container (its brackets already counted by _atomSize).
+    function _pushContainer(stack as Array, idx as Array, v) as Void {
+        if (v instanceof Array || v instanceof Dictionary) {
+            stack.add(v);
+            idx.add(0);
+        }
+    }
+
+    //! True when the compact-JSON UTF-8 length of `v` exceeds `limit`.
+    //! Same iterative walk as size() but early-exits, so an oversized or
+    //! hostile phone message is rejected without walking the whole value
+    //! (watchdog protection, REQ-WO05, REQ-SY06).
+    function exceeds(v, limit as Number) as Boolean {
+        var total = _atomSize(v);
+        if (total > limit) {
+            return true;
+        }
+        if (!(v instanceof Array) && !(v instanceof Dictionary)) {
+            return false;
+        }
+        total = 2;
+        if (total > limit) {
+            return true;
+        }
+        var stack = [];
+        var idx = [];
+        stack.add(v);
+        idx.add(0);
+        while (stack.size() > 0) {
+            var top = stack.size() - 1;
+            var c = stack[top];
+            var i = idx[top];
+            if (c instanceof Array) {
+                var a = c as Array;
+                if (i < a.size()) {
+                    idx[top] = i + 1;
+                    if (i > 0) {
+                        total += 1;
+                        if (total > limit) {
+                            return true;
+                        }
+                    }
+                    var e = a[i];
+                    if (e instanceof String) {
+                        var s = e as String;
+                        // Quoted length alone can decide: skip the char
+                        // scan when even the lower bound exceeds the budget.
+                        if (total + s.length() + 2 > limit + 64) {
+                            return true;
+                        }
+                    }
+                    total += _atomSize(e);
+                    if (total > limit) {
+                        return true;
+                    }
+                    _pushContainer(stack, idx, e);
+                } else {
+                    stack = stack.slice(0, top);
+                    idx = idx.slice(0, top);
+                }
+            } else {
+                var d = c as Dictionary;
+                var keys = d.keys();
+                if (i < keys.size()) {
+                    idx[top] = i + 1;
+                    if (i > 0) {
+                        total += 1;
+                        if (total > limit) {
+                            return true;
+                        }
+                    }
+                    total += stringSize(keys[i] as String) + 1;
+                    if (total > limit) {
+                        return true;
+                    }
+                    var val = d.get(keys[i]);
+                    if (val instanceof String) {
+                        var vs = val as String;
+                        if (total + vs.length() + 2 > limit + 64) {
+                            return true;
+                        }
+                    }
+                    total += _atomSize(val);
+                    if (total > limit) {
+                        return true;
+                    }
+                    _pushContainer(stack, idx, val);
+                } else {
+                    stack = stack.slice(0, top);
+                    idx = idx.slice(0, top);
+                }
+            }
+        }
+        return total > limit;
     }
 
     //! Quoted, escaped UTF-8 length of a JSON string.

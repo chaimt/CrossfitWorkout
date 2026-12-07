@@ -47,7 +47,7 @@ module PlanCodec {
         if (sv != SCHEMA_VERSION) {
             return "version";
         }
-        if (WireSize.size(plan) > WireSize.MAX_MESSAGE) {
+        if (WireSize.exceeds(plan, WireSize.MAX_MESSAGE)) {
             return "size";
         }
         return _plan(plan) ? null : "invalid";

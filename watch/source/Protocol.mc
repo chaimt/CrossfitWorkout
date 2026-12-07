@@ -161,7 +161,7 @@ module Proto {
     function _planPut(kv as Kv, msg as Dictionary, mid as String, oid as String?, rev as Number?,
             g as Number, nowSec as Number, free as Number, res as Dictionary) as Void {
         var r = null;
-        if (WireSize.size(msg) > WireSize.MAX_MESSAGE) {
+        if (WireSize.exceeds(msg, WireSize.MAX_MESSAGE)) {
             r = ["error", "size"];
         } else {
             r = Inbox.acceptGeneration(kv, g)
