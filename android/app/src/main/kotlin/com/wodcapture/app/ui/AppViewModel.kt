@@ -20,6 +20,7 @@ import com.wodcapture.domain.manual.ManualWorkoutForm
 import com.wodcapture.domain.model.MassUnit
 import com.wodcapture.domain.model.ParseResult
 import com.wodcapture.domain.model.RepMax
+import com.wodcapture.domain.model.Session
 import com.wodcapture.domain.model.Workout
 import com.wodcapture.domain.model.WorkoutResult
 import com.wodcapture.domain.parser.CloudLlmParser
@@ -107,6 +108,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         TopLifts.compute(workouts, r, c.catalog, s.profile.displayUnit, repMaxes = s.profile.repMaxes)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val outbox = c.outboxState
+    internal val watchDeliveries = outbox.map(::workoutsOnWatch)
+        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+    internal val runs = combine(results, dao.observeSessions().distinctUntilChanged()) { partResults, storedSessions ->
+        val sessions = storedSessions.mapNotNull { row ->
+            runCatching { DomainJson.lenient.decodeFromString(Session.serializer(), row.sessionJson) }.getOrNull()
+                ?.let { WatchSession(row.workoutId, it) }
+        }
+        workoutRuns(partResults, sessions)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
     val devices = c.ciq.devices
     val sdkState = c.ciq.state
     val notices = c.notices
@@ -119,6 +129,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun observe(id: String) = c.workouts.observe(id)
     fun observeJob(draftId: String) = dao.observeLatestJob(draftId)
+    fun observeWorkoutRevisions(id: String) = dao.observeWorkoutRevisions(id).map { revisions ->
+        revisions.mapNotNull { row ->
+            runCatching { DomainJson.decodeWorkout(row.workoutJson) }.getOrNull()?.let { row.revision to it }
+        }.toMap()
+    }.flowOn(Dispatchers.Default)
 
     /** Stores captured images (pre-processed, REQ-AC05) and/or text as a pending draft (REQ-AX16). */
     fun capture(uris: List<Uri>, text: String?, onDraft: (String) -> Unit) = viewModelScope.launch {

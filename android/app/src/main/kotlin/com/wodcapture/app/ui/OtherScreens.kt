@@ -74,12 +74,7 @@ fun ResultsScreen(vm: AppViewModel, back: () -> Unit, logFor: String? = null) {
                 val title = library.firstOrNull { it.id == r.workoutId }?.title ?: "Workout"
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
-                        Text("$title · ${r.status.wire}${if (r.score?.manual == true) " · manual" else ""}", style = MaterialTheme.typography.titleSmall)
-                        Text(r.scorePendingType?.let { "Score pending ($it): enter it here" } ?: scoreText(r.score), style = MaterialTheme.typography.headlineSmall)
-                        Text(listOfNotNull(r.level, r.elapsedSec?.let { "elapsed ${TimeText.format(it)}" }, r.hrAvg?.let { "HR $it/${r.hrMax ?: "--"}" }, r.calories?.let { "$it kcal" }).joinToString(" · "))
-                        r.sets.forEach { s ->
-                            Text("Set ${s.index + 1}: ${s.actualReps ?: "--"}/${s.targetReps ?: "--"} @ ${s.load?.let(MassMath::formatMass) ?: "--"} ${s.status.wire}", style = MaterialTheme.typography.bodySmall)
-                        }
+                        PartResultDetails(r, title)
                         if (r.source == ResultSource.WATCH) Text("As recorded on the watch", style = MaterialTheme.typography.bodySmall)
                         TextButton(onClick = { vm.deleteResult(r.id) }) { Text("Delete") }
                     }
@@ -172,8 +167,8 @@ private fun ManualResultDialog(vm: AppViewModel, workoutId: String, close: () ->
 }
 
 /** "A Fran", or "Part 1" when a single part has neither label nor name. */
-private fun partName(p: com.wodcapture.domain.model.Part, index: Int): String =
-    "${p.label} ${p.title.orEmpty()}".trim().ifBlank { "Part ${index + 1}" }
+internal fun partName(p: com.wodcapture.domain.model.Part?, index: Int): String =
+    p?.let { "${it.label} ${it.title.orEmpty()}".trim() }?.takeIf { it.isNotBlank() } ?: "Part ${index + 1}"
 
 /** The manual-entry field matching a part's score type; anything else is typed as text. */
 private fun entryKind(type: ScoreType): String = when (type) {

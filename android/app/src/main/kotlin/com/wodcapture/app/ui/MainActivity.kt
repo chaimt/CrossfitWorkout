@@ -72,11 +72,13 @@ object Routes {
     const val REVIEW = "review/{id}"
     const val RESULTS = "results"
     const val RESULTS_ROUTE = "results?log={log}"
+    const val WORKOUT_RESULTS = "workout-results/{id}"
     const val TOP_LIFTS = "lifts"
     const val MANUAL = "manual"
     const val DEVICE = "device"
     const val SETTINGS = "settings"
     fun review(id: String) = "review/$id"
+    fun workoutResults(id: String) = "workout-results/$id"
 
     /** Results with manual entry open for workout [id] (REQ-AL03). */
     fun logResult(id: String) = "results?log=$id"
@@ -114,7 +116,11 @@ fun AppRoot(vm: AppViewModel) {
                 ReviewScreen(
                     vm, entry.arguments?.getString("id").orEmpty(), back = { nav.popBackStack() },
                     logResult = { id -> nav.navigate(Routes.logResult(id)) },
+                    viewResults = { id -> nav.navigate(Routes.workoutResults(id)) },
                 )
+            }
+            composable(Routes.WORKOUT_RESULTS, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                WorkoutResultsScreen(vm, entry.arguments?.getString("id").orEmpty(), back = { nav.popBackStack() })
             }
             composable(
                 Routes.RESULTS_ROUTE,

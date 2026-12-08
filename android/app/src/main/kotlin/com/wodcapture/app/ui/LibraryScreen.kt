@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -44,9 +45,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.wodcapture.app.R
 import com.wodcapture.app.ciq.SdkState
 import com.wodcapture.app.data.WorkoutEntity
 import com.wodcapture.domain.DomainJson
@@ -58,6 +61,8 @@ import com.wodcapture.domain.model.WorkoutSection
 fun LibraryScreen(vm: AppViewModel, open: (String) -> Unit, capture: () -> Unit, newWorkout: () -> Unit, go: (String) -> Unit) {
     val library by vm.library.collectAsState()
     val sdk by vm.sdkState.collectAsState()
+    val runs by vm.runs.collectAsState()
+    val watchDeliveries by vm.watchDeliveries.collectAsState()
     var query by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf<WorkoutEntity?>(null) }
     val shown = library.filter { query.isBlank() || it.title.contains(query, true) || it.workoutJson.contains(query, true) }
@@ -93,7 +98,11 @@ fun LibraryScreen(vm: AppViewModel, open: (String) -> Unit, capture: () -> Unit,
                 else EmptyState("Nothing matches “$query”", "Try a movement name such as “thruster”.")
             }
             items(shown, key = { it.id }) { w ->
-                WorkoutRow(w, open = { open(w.id) }, duplicate = { vm.duplicate(w.id, open) }, delete = { confirmDelete = w })
+                WorkoutRow(
+                    w, runs[w.id].orEmpty(), w.id in watchDeliveries,
+                    open = { open(w.id) }, results = { go(Routes.workoutResults(w.id)) },
+                    duplicate = { vm.duplicate(w.id, open) }, delete = { confirmDelete = w },
+                )
             }
         }
     }
@@ -150,7 +159,10 @@ private fun StartTile(title: String, body: String, bg: Color, fg: Color, modifie
 }
 
 @Composable
-private fun WorkoutRow(w: WorkoutEntity, open: () -> Unit, duplicate: () -> Unit, delete: () -> Unit) {
+private fun WorkoutRow(
+    w: WorkoutEntity, runs: List<WorkoutRun>, onWatch: Boolean,
+    open: () -> Unit, results: () -> Unit, duplicate: () -> Unit, delete: () -> Unit,
+) {
     val workout = remember(w.workoutJson) { runCatching { DomainJson.decodeWorkout(w.workoutJson) }.getOrNull() }
     var menu by remember { mutableStateOf(false) }
     Panel(onClick = open) {
@@ -172,6 +184,33 @@ private fun WorkoutRow(w: WorkoutEntity, open: () -> Unit, duplicate: () -> Unit
             Spacer(Modifier.height(8.dp))
             PartLines(workout)
         }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                SyncStatus(workoutSyncStatus(runs, onWatch))
+                val statuses = runs.firstOrNull { it.fromWatch }?.statuses.orEmpty()
+                if (statuses.isNotEmpty()) Hint(statuses.joinToString(" · ") { it.displayName() }, Modifier.padding(start = 22.dp))
+            }
+            if (runs.isNotEmpty()) TextButton(onClick = results) { Text("View results") }
+        }
+    }
+}
+
+@Composable
+private fun SyncStatus(status: WorkoutSyncStatus) {
+    val colors = MaterialTheme.colorScheme
+    val tint = when (status) {
+        WorkoutSyncStatus.PHONE_ONLY -> colors.onSurfaceVariant
+        WorkoutSyncStatus.ON_WATCH -> colors.primary
+        WorkoutSyncStatus.RESULTS_RECEIVED -> colors.tertiary
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        val icon = Modifier.size(16.dp)
+        when (status) {
+            WorkoutSyncStatus.PHONE_ONLY -> Icon(painterResource(R.drawable.ic_phone), null, icon, tint)
+            WorkoutSyncStatus.ON_WATCH -> Icon(painterResource(R.drawable.ic_watch), null, icon, tint)
+            WorkoutSyncStatus.RESULTS_RECEIVED -> Icon(Icons.Filled.CheckCircle, null, icon, tint)
+        }
+        Text(status.label, style = MaterialTheme.typography.labelMedium, color = tint)
     }
 }
 

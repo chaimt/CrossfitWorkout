@@ -101,17 +101,18 @@ import java.io.File
  * Parts stay in class run order (warm-up → weights → metcon → trailing) under section headers.
  */
 @Composable
-fun ReviewScreen(vm: AppViewModel, id: String, back: () -> Unit, logResult: (String) -> Unit) {
+fun ReviewScreen(vm: AppViewModel, id: String, back: () -> Unit, logResult: (String) -> Unit, viewResults: (String) -> Unit) {
     val entity by vm.observe(id).collectAsState(initial = null)
     val e = entity ?: run { Text("Loading…", Modifier.padding(16.dp)); return }
-    ReviewContent(vm, e, back, logResult)
+    ReviewContent(vm, e, back, logResult, viewResults = { viewResults(id) })
 }
 
 @Composable
-private fun ReviewContent(vm: AppViewModel, e: WorkoutEntity, back: () -> Unit, logResult: (String) -> Unit) {
+private fun ReviewContent(vm: AppViewModel, e: WorkoutEntity, back: () -> Unit, logResult: (String) -> Unit, viewResults: () -> Unit) {
     var draft by remember(e.id, e.revision) { mutableStateOf(Warmups.prepare(DomainJson.decodeWorkout(e.workoutJson))) }
     var levels by remember(e.id) { mutableStateOf(mapOf<String, String>()) }
     val settings by vm.settings.collectAsState()
+    val runs by vm.runs.collectAsState()
     val job by vm.observeJob(e.id).collectAsState(initial = null)
     val parse = remember(e.parseJson) { vm.parseResultOf(e) }
     val review = remember(draft, levels, settings) { vm.review(draft, levels) }
@@ -120,7 +121,9 @@ private fun ReviewContent(vm: AppViewModel, e: WorkoutEntity, back: () -> Unit, 
     var zoom by remember { mutableStateOf<File?>(null) }
 
     Column(Modifier.fillMaxSize()) {
-        Bar(draft.title.ifBlank { "Review" }, back)
+        Bar(draft.title.ifBlank { "Review" }, back) {
+            if (!runs[e.id].isNullOrEmpty()) TextButton(onClick = viewResults) { Text("Results") }
+        }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = 24.dp),

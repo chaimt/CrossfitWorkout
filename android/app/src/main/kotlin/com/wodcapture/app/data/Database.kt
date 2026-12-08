@@ -89,6 +89,8 @@ data class DedupeEntity(
 @Entity(tableName = "sessions")
 data class SessionEntity(@PrimaryKey val id: String, val planId: String, val sessionJson: String, val rawJson: String)
 
+data class LinkedSession(val workoutId: String?, val sessionJson: String)
+
 /**
  * User-added movement library (REQ-DM12): entries the seed catalog did not know, derived from a
  * workout the athlete saved/converted. Seed IDs stay stable (REQ-DM20); custom IDs are
@@ -148,6 +150,13 @@ interface WodDao {
 
     @Query("SELECT * FROM workouts WHERE id = :id")
     fun observeWorkout(id: String): Flow<WorkoutEntity?>
+
+    @Query("""
+        SELECT workoutId, revision, workoutJson, savedAt FROM workout_revisions WHERE workoutId = :id
+        UNION ALL
+        SELECT id, revision, workoutJson, updatedAt FROM workouts WHERE id = :id
+    """)
+    fun observeWorkoutRevisions(id: String): Flow<List<WorkoutRevisionEntity>>
 
     @Upsert fun upsertWorkout(w: WorkoutEntity)
     @Query("UPDATE workouts SET status = 'saved', updatedAt = :nowSec WHERE id = :id AND revision = :revision AND archived = 0 AND status != 'saved'")
@@ -221,6 +230,8 @@ interface WodDao {
     @Query("SELECT * FROM dedupe WHERE kind = :kind AND objectId = :id") fun dedupe(kind: String, id: String): DedupeEntity?
 
     @Upsert fun upsertSession(s: SessionEntity)
+    @Query("SELECT plans.workoutId, sessions.sessionJson FROM sessions LEFT JOIN plans ON plans.planId = sessions.planId")
+    fun observeSessions(): Flow<List<LinkedSession>>
 
     @Upsert fun upsertCustomMovement(m: CustomMovementEntity)
     @Upsert fun upsertCustomMovements(m: List<CustomMovementEntity>)
