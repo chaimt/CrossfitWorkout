@@ -56,7 +56,7 @@ class Program {
     var scoreStartMs as Array<Number> = [] as Array<Number>;
     //! Length of the whole program; 0 when it ends in an uncapped open.
     var totalMs as Number = 0;
-    //! Cap of the final open segment in ms (0 = none / no open segment).
+    //! Part time at which the final open segment caps (0 = no cap).
     var capMs as Number = 0;
     //! Highest round index + 1 (for "Round N/M").
     var roundCount as Number = 0;
@@ -73,7 +73,7 @@ class Program {
             if (kind == SK_OPEN) {
                 var cap = U.num(s, "cap");
                 d = cap == null ? 0 : cap * 1000;
-                capMs = d;
+                capMs = d == 0 ? 0 : t + d;
             } else {
                 var sec = U.num(s, "d");
                 d = sec == null ? 0 : sec * 1000;

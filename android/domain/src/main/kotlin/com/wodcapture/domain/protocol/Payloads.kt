@@ -188,6 +188,7 @@ object WatchPlanCodec {
             if (!strength && part.seg.isNullOrEmpty()) bad("${part.mode} needs seg")
             if ((part.sets?.size ?: 0) > WatchLimits.SETS) bad("too many sets")
             part.att?.let { if (it !in 1..30) bad("att") }
+            part.win?.let { if (part.mode != "build_to_max" || it !in 1..7200) bad("win") }
             part.seg?.forEach { s ->
                 if (s.k !in SEG_KINDS) bad("segment kind ${s.k}")
                 if (s.lb.length > WatchLimits.SEGMENT_LABEL) bad("segment label")

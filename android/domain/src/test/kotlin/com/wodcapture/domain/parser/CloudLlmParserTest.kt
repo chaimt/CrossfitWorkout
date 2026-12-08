@@ -38,6 +38,16 @@ class CloudLlmParserTest {
         assertEquals(ParseError.Cancelled, assertIs<ParseOutcome.Failure>(outcome).error)
     }
 
+    @Test
+    fun consentRevokedDuringRetryBackoffPreventsAnotherRequest() {
+        var allowed = true
+        val http = Scripted({ HttpResponse(429, emptyMap(), "{}") })
+        val parser = CloudLlmParser(config, TestSupport.catalog, http, IdSource.sequential("b0000000"), { allowed = false })
+        val outcome = parser.parse(ParseInput(text = "AMRAP 10")) { !allowed }
+        assertEquals(ParseError.Cancelled, assertIs<ParseOutcome.Failure>(outcome).error)
+        assertEquals(1, http.requests.size)
+    }
+
     private val config = CloudParserConfig(apiKey = "sk-test-not-real")
     private val sleeps = mutableListOf<Long>()
 

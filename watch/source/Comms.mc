@@ -7,11 +7,13 @@
 //
 //   * registerForPhoneAppMessages() in onStart, so every message waiting
 //     in the mailbox is delivered when the app opens (REQ-SY05);
+//   * process each inbox message on a later timer tick, with plan sizing
+//     and admission on separate ticks to bound work per callback;
 //   * control messages (acks, hello, sync.ack) go first and bypass the
 //     data queue; one transmit is in flight at a time;
 //   * data messages come from the Outbox one at a time; SDK onComplete is
 //     NOT delivery - only the phone's ack removes an entry;
-//   * a 5 s pump timer drives retries / ack timeouts from Outbox.next().
+//   * the same timer pumps retry checks every 5 s when the inbox is idle.
 //
 import Toybox.Communications;
 import Toybox.Lang;
@@ -22,9 +24,13 @@ import Toybox.Timer;
 class PhoneLink {
 
     const PUMP_MS = 5000;
+    const RECEIVE_MS = 100;
+    const MAX_INCOMING = 4;
 
     private var _kv as Kv;
     private var _control as Array<Dictionary> = [] as Array<Dictionary>;
+    private var _incoming as Array<Dictionary> = [] as Array<Dictionary>;
+    private var _incomingPlanBytes as Number? = null;
     private var _busy as Boolean = false;
     private var _timer as Timer.Timer? = null;
     var lastError as String? = null;
@@ -40,11 +46,11 @@ class PhoneLink {
         if (!(Toybox has :Communications)) {
             return;
         }
+        _timer = new Timer.Timer();
+        _arm(PUMP_MS);
         Communications.registerForPhoneAppMessages(method(:onPhoneMessage));
         sendHello();
         Outbox.startDrain(_kv, _nowSec(), false);
-        _timer = new Timer.Timer();
-        (_timer as Timer.Timer).start(method(:pump), PUMP_MS, true);
         pump();
     }
 
@@ -53,6 +59,8 @@ class PhoneLink {
             (_timer as Timer.Timer).stop();
             _timer = null;
         }
+        _incoming = [] as Array<Dictionary>;
+        _incomingPlanBytes = null;
     }
 
     function _nowSec() as Number {
@@ -103,7 +111,62 @@ class PhoneLink {
     }
 
     function onPhoneMessage(msg as Communications.PhoneAppMessage) as Void {
-        var res = Proto.handle(_kv, msg.data, _nowSec(), Budget.free(_kv));
+        enqueueIncoming(msg.data);
+    }
+
+    //! Registration can deliver a backlog synchronously in onStart. The
+    //! callback only queues messages. Excess entries stay unacknowledged.
+    function enqueueIncoming(data) as Void {
+        if (!(data instanceof Dictionary) || _incoming.size() >= MAX_INCOMING) {
+            return;
+        }
+        _incoming.add(data);
+        if (_incoming.size() == 1) {
+            _arm(RECEIVE_MS);
+        }
+    }
+
+    function _arm(delay as Number) as Void {
+        var timer = _timer;
+        if (timer != null) {
+            timer.stop();
+            timer.start(method(:onTimer), delay, false);
+        }
+    }
+
+    function onTimer() as Void {
+        if (_incoming.size() == 0) {
+            _arm(PUMP_MS);
+            pump();
+            return;
+        }
+        var msg = _incoming[0];
+        // Separate the two expensive stages even for a single plan.
+        if (_incomingPlanBytes == null && U.eq(U.str(msg, "t"), "plan.put")) {
+            try {
+                _incomingPlanBytes = Proto.planMessageBytes(msg);
+                _arm(RECEIVE_MS);
+                return;
+            } catch (e) {
+                _finishIncoming();
+                lastError = "Invalid plan message";
+                return;
+            }
+        }
+        var bytes = _incomingPlanBytes;
+        _finishIncoming();
+        _handleIncoming(msg, bytes);
+    }
+
+    function _finishIncoming() as Void {
+        _incoming = _incoming.slice(1, null);
+        _incomingPlanBytes = null;
+        _arm(_incoming.size() == 0 ? PUMP_MS : RECEIVE_MS);
+    }
+
+    function _handleIncoming(msg as Dictionary, bytes as Number?) as Void {
+        var free = bytes != null ? Budget.free(_kv) : 0;
+        var res = Proto.handleMeasured(_kv, msg, _nowSec(), free, bytes);
         var out = res["out"] as Array;
         for (var i = 0; i < out.size(); i++) {
             _control.add(out[i] as Dictionary);

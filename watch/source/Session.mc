@@ -195,6 +195,7 @@ class Session {
         prog = null;
         partStarted = false;
         timerEnded = false;
+        pendingPressMs = -1;
         outcome = null;
         resultId = Uuid.v4();
         _prevPhase = -1;
@@ -315,15 +316,13 @@ class Session {
             Engine.stateInto(seg, prog as Program, 0, runMs);
             var ev = Engine.transition(_prevPhase, _prevSeg, seg);
             if (ev == EV_DONE) {
+                var p = prog as Program;
+                // Keep the exact cap timestamp available to a Finish button
+                // event even when this tick was dispatched first.
+                if (p.capMs > 0 && runMs == p.capMs) { return; }
                 _prevPhase = seg.phase;
                 _prevSeg = seg.seg;
-                if ((prog as Program).isOpen() && (prog as Program).capMs > 0) {
-                    m.markCap((prog as Program).capMs);
-                    Alerts.timeCap();
-                } else {
-                    Alerts.done();
-                }
-                timerEnded = true;
+                _markMetconTimerEnded(m, p);
                 _endPart(t);
                 return;
             }
@@ -344,6 +343,9 @@ class Session {
         }
         var sr = strength;
         if (sr != null) {
+            if (_checkStrengthWindow(t)) {
+                return;
+            }
             var cue = sr.restCue(_prevRunMs, runMs);
             if (cue == RC_TEN) {
                 Alerts.restWarning();
@@ -353,6 +355,16 @@ class Session {
             }
         }
         _prevRunMs = runMs;
+    }
+
+    function _markMetconTimerEnded(m as MetconRun, p as Program) as Void {
+        timerEnded = true;
+        if (p.capMs > 0 && m.finishMs < 0) {
+            m.markCap(p.capMs);
+            Alerts.timeCap();
+        } else {
+            Alerts.done();
+        }
     }
 
     function _refresh(force as Boolean) as Void {
@@ -417,15 +429,20 @@ class Session {
 
     function undoLap() as Boolean {
         var m = metcon;
-        if (m == null) {
+        if (m == null || frozen) {
             return false;
         }
         var t = now();
-        var ok = m.undo(clock.partRunAt(t));
-        if (ok) {
-            _checkpoint(t);
+        var count = m.events.size();
+        if (!m.undo(clock.partRunAt(t))) {
+            return false;
         }
-        return ok;
+        if (!_checkpoint(t)) {
+            m.restore(m.events.slice(0, count));
+            _storageFailure();
+            return false;
+        }
+        return true;
     }
 
     //! Switches round <-> movement tracking (REQ-WM09) for the rest of the part.
@@ -440,17 +457,25 @@ class Session {
     //! Ends the current part from the pause / exit menu. `early` = the
     //! athlete stopped before completing (never "completed").
     function finishPart(early as Boolean) as Void {
+        if (frozen || (clock.state != CS_RUN && clock.state != CS_PAUSED)) {
+            return;
+        }
         var t = now();
         var m = metcon;
-        var runMs = clock.state == CS_PAUSED || clock.state == CS_RUN ? clock.partRunAt(t) : clock.partRunMs;
+        var runMs = clock.partRunAt(t);
         if (m != null) {
-            if (early) {
-                m.stoppedEarly = true;
-            } else {
+            var p = prog;
+            var expired = p != null && p.totalMs > 0 && runMs >= p.totalMs;
+            if (!early && (!expired || (p != null && runMs == p.capMs))) {
                 m.finish(runMs);
+            } else if (early && !expired) {
+                m.stoppedEarly = true;
             }
-            if (prog != null) {
-                Engine.stateInto(seg, prog as Program, 0, runMs);
+            if (p != null) {
+                Engine.stateInto(seg, p, 0, runMs);
+                if (expired) {
+                    _markMetconTimerEnded(m, p);
+                }
             }
         }
         var sr = strength;
@@ -467,7 +492,7 @@ class Session {
         recorder.lap();
         outcome = _buildOutcome(t, false);
         _checkpoint(t);
-        CoachUi.showStage(self);
+        _showStage();
     }
 
     //! Draft PartOutcome from the current runner (also used for recovery
@@ -776,20 +801,23 @@ class Session {
     //! one press; false when entry is needed (the caller opens pickers).
     function logSet() as Boolean {
         var sr = strength;
-        if (sr == null || clock.state != CS_RUN) {
+        if (sr == null || clock.state != CS_RUN || frozen) {
             return false;
+        }
+        var t = now();
+        if (_checkStrengthWindow(t)) {
+            return true;
         }
         if (sr.resting()) {
             sr.startNext();
             WatchUi.requestUpdate();
             return true;
         }
-        var t = now();
         if (sr.needsEntry()) {
             pendingPressMs = clock.partRunAt(t);
             return false;
         }
-        var before = sr.logs.size();
+        var before = sr.snapshot();
         if (!sr.logAsPrescribed(clock.partRunAt(t))) {
             return false;
         }
@@ -802,29 +830,33 @@ class Session {
     //! Entry accepted for the displayed set.
     function logSetWith(reps as Number, load as Float, status as String) as Boolean {
         var sr = strength;
-        if (sr == null) {
+        if (sr == null || frozen || (clock.state != CS_RUN && clock.state != CS_PAUSED)) {
             return false;
         }
         var t = now();
-        var press = pendingPressMs >= 0 ? pendingPressMs : clock.partRunAt(t);
+        var pending = pendingPressMs >= 0;
+        if (pending) {
+            _checkStrengthWindow(t);
+        } else if (_checkStrengthWindow(t)) {
+            return false;
+        }
+        var press = pending ? pendingPressMs : clock.partRunAt(t);
         pendingPressMs = -1;
-        var before = sr.logs.size();
+        var before = sr.snapshot();
         if (!sr.logWith(press, reps, load, status)) {
             return false;
         }
         return _acceptSet(t, before);
     }
 
-    function _acceptSet(t as Number, before as Number) as Boolean {
+    function _acceptSet(t as Number, before as Array) as Boolean {
         var sr = strength as StrengthRun;
-        if (!_checkpoint(t)) {
-            sr.undo();
-            _storageFailure();
+        if (!_commitStrength(sr, t, before)) {
             return false;
         }
         recorder.lap();
         Alerts.round();
-        if (sr.isFinished()) {
+        if (sr.isFinished() || timerEnded) {
             _endPart(t);
         }
         WatchUi.requestUpdate();
@@ -833,46 +865,83 @@ class Session {
 
     function undoSet() as Boolean {
         var sr = strength;
-        if (sr == null || !sr.undo()) {
-            return false;
-        }
-        _checkpoint(now());
-        return true;
+        if (sr == null || frozen) { return false; }
+        var before = sr.snapshot();
+        return sr.undo() && _commitStrength(sr, now(), before);
     }
 
     function editLastSet(reps as Number, load as Float, status as String) as Boolean {
         var sr = strength;
-        if (sr == null || !sr.editLast(reps, load, status)) {
-            return false;
-        }
-        _checkpoint(now());
-        return true;
+        if (sr == null || frozen) { return false; }
+        var before = sr.snapshot();
+        return sr.editLast(reps, load, status) && _commitStrength(sr, now(), before);
     }
 
     function extraSet() as Boolean {
         var sr = strength;
-        if (sr == null || !sr.addExtraSet()) {
+        if (sr == null || frozen) { return false; }
+        var before = sr.snapshot();
+        if (!sr.addExtraSet()) {
             message = "Set limit reached (30)";
             return false;
         }
-        _checkpoint(now());
-        return true;
+        return _commitStrength(sr, now(), before);
     }
 
     function skipSet() as Boolean {
         var sr = strength;
-        if (sr == null) {
+        if (sr == null || frozen) {
             return false;
         }
         var t = now();
-        if (!sr.skipSet(clock.partRunAt(t))) {
+        if (_checkStrengthWindow(t)) {
             return false;
         }
-        _checkpoint(t);
+        var before = sr.snapshot();
+        if (!sr.skipSet(clock.partRunAt(t)) || !_commitStrength(sr, t, before)) {
+            return false;
+        }
         if (sr.isFinished()) {
             _endPart(t);
         }
         return true;
+    }
+
+    function _commitStrength(sr as StrengthRun, t as Number, before as Array) as Boolean {
+        if (_checkpoint(t)) { return true; }
+        sr.restoreMutation(before);
+        _storageFailure();
+        return false;
+    }
+
+    //! Stop at the deadline. A set whose entry opened in time can still be
+    //! confirmed, or cancelled with BACK, before the result is shown.
+    function _checkStrengthWindow(t as Number) as Boolean {
+        var sr = strength;
+        if (sr == null || sr.windowMs <= 0 || (clock.state != CS_RUN && clock.state != CS_PAUSED)) {
+            return false;
+        }
+        var elapsed = clock.partRunAt(t);
+        if (elapsed < sr.windowMs) { return false; }
+        if (!timerEnded) {
+            timerEnded = true;
+            Alerts.timeCap();
+            if (clock.state == CS_RUN) {
+                t -= elapsed - sr.windowMs;
+            }
+            clock.enter(CS_PAUSED, t);
+            recorder.hold();
+            _checkpoint(t);
+        }
+        if (pendingPressMs < 0 && !frozen) {
+            _endPart(t);
+        }
+        return true;
+    }
+
+    function cancelSetEntry() as Void {
+        pendingPressMs = -1;
+        _checkStrengthWindow(now());
     }
 
     // ------------------------------------------------------------------
@@ -887,6 +956,7 @@ class Session {
             clock.enter(CS_PAUSED, t);
             recorder.hold();
         }
+        WatchUi.requestUpdate();
     }
 
     //! Clears the storage-failure freeze so the athlete may retry.
@@ -894,9 +964,12 @@ class Session {
         if (clock.state == CS_FINAL && !finalized) {
             return _finalize(now());
         }
+        var t = now();
+        if (!_checkpoint(t)) { return false; }
         frozen = false;
         message = null;
-        return _checkpoint(now());
+        _checkStrengthWindow(t);
+        return true;
     }
 
     //! Writes a checkpoint generation (REQ-WO06). False if refused.
@@ -929,14 +1002,14 @@ class Session {
         }
         var m = metcon;
         if (m != null) {
-            d.put("ev", m.events);
+            d.put("ev", m.events.slice(0, null));
             d.put("mvm", m.movementMode);
             d.put("se", m.stoppedEarly);
             d.put("wk", seg.scoreMs);
         }
         var sr = strength;
         if (sr != null) {
-            d.put("sl", sr.logs);
+            d.put("sl", sr.logs.slice(0, null));
             d.put("sc", sr.current);
             d.put("sn", sr.sets.size());
             d.put("en", sr.ended);

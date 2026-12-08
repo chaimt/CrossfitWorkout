@@ -67,7 +67,7 @@ class ValidationAndExpansionTest {
         val prog = expander.program(Fixtures.h5.expected.parts[0].body)
         val rests = prog.rounds.map { r -> r.steps.count { it is com.wodcapture.domain.expand.Step.Pause } }
         assertEquals(listOf(1, 1, 0), rests)
-        assertEquals(1, prog.cashOut.size)
+        assertEquals(1, prog.after.size)
     }
 
     @Test

@@ -12,14 +12,13 @@
 //   * a message from an older pairing generation is stale ("generation");
 //   * at most 10 plans and the storage budget (REQ-WP04) -> "capacity".
 //
-// Commit order: plan record first, then the index. The index is the
-// authority, so a crash between the two writes leaves an orphan record
-// that is simply overwritten later - never a half-visible plan.
+// Stage each plan in the slot the index does not reference. A single
+// metadata write publishes the slot, revision and tombstones together.
 // A run in progress uses its own frozen snapshot (Session), so replacing or
 // deleting an inbox plan never alters an active timer.
 //
-// Storage: "ix" = [[id, rev, receivedTs, title, date, parts, bytes, tz]],
-// "tb" = [[id, rev]], "gen" = generation, "p_<id>" = {"rev", "h", "plan"}.
+// Storage: "ix" = {"rows": [...], "tb": [...]}, "gen" = generation,
+// "p_<id>" / "p_<id>~" = {"rev", "h", "plan"}. Legacy rows use slot 0.
 // Pure apart from Kv; tested in InboxTest.mc.
 //
 import Toybox.Lang;
@@ -33,7 +32,8 @@ enum {
     IX_DATE = 4,
     IX_PARTS = 5,
     IX_BYTES = 6,
-    IX_TZ = 7
+    IX_TZ = 7,
+    IX_SLOT = 8
 }
 
 module Inbox {
@@ -41,24 +41,39 @@ module Inbox {
     const MAX_PLANS = 10;
     const MAX_TOMBSTONES = 20;
 
-    //! Inbox rows, newest received first. Malformed rows (stranded by an
-    //! older build or a torn write) are dropped and the cleaned index is
-    //! written back, so stored data can never crash a launch (REQ-WO05).
-    //! A valid row is [id:String, rev:Number, recv:Number, title:(String?),
-    //! date:(String?), parts:Number, bytes:Number, tz:(String?)].
     function index(kv as Kv) as Array {
-        var ix = kv.get("ix");
-        if (!(ix instanceof Array)) {
-            return [];
-        }
-        var clean = [];
-        for (var i = 0; i < (ix as Array).size(); i++) {
-            var r = (ix as Array)[i];
-            if (_validRow(r)) {
-                clean.add(r);
+        return _state(kv)["rows"] as Array;
+    }
+
+    function tombstones(kv as Kv) as Array {
+        return _state(kv)["tb"] as Array;
+    }
+
+    //! Read both revision indices together. Migrate legacy storage on the next
+    //! successful mutation and keep malformed rows out of all launch paths.
+    function _state(kv as Kv) as Dictionary {
+        var stored = kv.get("ix");
+        var rows = stored instanceof Dictionary ? U.arr(stored, "rows") : (stored instanceof Array ? stored : null);
+        var oldTombs = stored instanceof Dictionary ? U.arr(stored, "tb") : kv.get("tb");
+        var ix = [];
+        var tb = [];
+        if (oldTombs instanceof Array) {
+            for (var i = 0; i < oldTombs.size(); i++) {
+                if (_validTombstone(oldTombs[i])) {
+                    tb.add(oldTombs[i]);
+                }
             }
         }
-        if (clean.size() != (ix as Array).size()) {
+        if (rows != null) {
+            for (var i = 0; i < rows.size(); i++) {
+                var r = rows[i];
+                if (_validRow(r) && (r[IX_REV] as Number) > _tombRev(tb, r[IX_ID] as String)) {
+                    ix.add(r);
+                }
+            }
+        }
+        var clean = {"rows" => ix, "tb" => tb};
+        if ((rows != null && ix.size() != rows.size()) || (oldTombs instanceof Array && tb.size() != oldTombs.size())) {
             kv.put("ix", clean);
         }
         return clean;
@@ -86,25 +101,7 @@ module Inbox {
                 return false;
             }
         }
-        return true;
-    }
-
-    function tombstones(kv as Kv) as Array {
-        var tb = kv.get("tb");
-        if (!(tb instanceof Array)) {
-            return [];
-        }
-        var clean = [];
-        for (var i = 0; i < (tb as Array).size(); i++) {
-            var t = (tb as Array)[i];
-            if (_validTombstone(t)) {
-                clean.add(t);
-            }
-        }
-        if (clean.size() != (tb as Array).size()) {
-            kv.put("tb", clean);
-        }
-        return clean;
+        return row.size() == IX_SLOT || (row[IX_SLOT] instanceof Number && (row[IX_SLOT] == 0 || row[IX_SLOT] == 1));
     }
 
     //! Tombstone-shape guard: [id:String, rev:Number].
@@ -136,11 +133,25 @@ module Inbox {
     }
 
     function plan(kv as Kv, id as String) as Dictionary? {
-        var rec = kv.get("p_" + id);
-        if (!(rec instanceof Dictionary)) {
+        var ix = index(kv);
+        var i = _row(ix, id);
+        if (i < 0) {
             return null;
         }
-        return U.dict(rec, "plan");
+        return U.dict(_record(kv, id, ix[i] as Array), "plan");
+    }
+
+    function _slot(row as Array) as Number {
+        return row.size() > IX_SLOT ? row[IX_SLOT] as Number : 0;
+    }
+
+    function _key(id as String, slot as Number) as String {
+        return "p_" + id + (slot == 0 ? "" : "~");
+    }
+
+    function _record(kv as Kv, id as String, row as Array) as Dictionary? {
+        var rec = kv.get(_key(id, _slot(row)));
+        return rec instanceof Dictionary && U.num(rec, "rev") == row[IX_REV] ? rec : null;
     }
 
     // Helpers take arrays already read from storage: every Storage.getValue
@@ -178,10 +189,15 @@ module Inbox {
     //! is what the storage budget can still admit. Returns [st, rs].
     function put(kv as Kv, oid as String?, rev as Number?, p, nowSec as Number,
             freeBytes as Number) as Array {
+        return putSized(kv, oid, rev, p, nowSec, freeBytes, WireSize.boundedSize(p, WireSize.MAX_MESSAGE));
+    }
+
+    function putSized(kv as Kv, oid as String?, rev as Number?, p, nowSec as Number,
+            freeBytes as Number, size as Number) as Array {
         if (oid == null || rev == null || rev < 1) {
             return ["error", "invalid"];
         }
-        var reason = PlanCodec.validate(p);
+        var reason = PlanCodec.validateSized(p, size);
         if (reason != null) {
             return ["error", reason];
         }
@@ -189,14 +205,16 @@ module Inbox {
         if (!U.eq(U.str(plan, "id"), oid) || U.num(plan, "rev") != rev) {
             return ["error", "invalid"];
         }
-        var tb = tombstones(kv);
+        var state = _state(kv);
+        var tb = state["tb"] as Array;
         if (rev <= _tombRev(tb, oid)) {
             return ["stale", "deleted"];
         }
         var h = WireSize.hash(plan);
-        var ix = index(kv);
+        var ix = state["rows"] as Array;
         var row = _row(ix, oid);
         var oldBytes = 0;
+        var slot = 0;
         if (row >= 0) {
             var r = ix[row] as Array;
             var storedRev = r[IX_REV] as Number;
@@ -204,35 +222,39 @@ module Inbox {
                 return ["stale", "revision"];
             }
             if (rev == storedRev) {
-                var rec = kv.get("p_" + oid);
-                var same = rec instanceof Dictionary && U.num(rec, "h") == h;
-                return same ? ["already_applied", null] : ["conflict", "conflict"];
+                var rec = _record(kv, oid, r);
+                if (rec != null) {
+                    return U.num(rec, "h") == h ? ["already_applied", null] : ["conflict", "conflict"];
+                }
             }
             oldBytes = r[IX_BYTES] as Number;
+            slot = 1 - _slot(r);
         } else if (ix.size() >= MAX_PLANS) {
             return ["error", "capacity"];
         }
-        var size = WireSize.size(plan);
         if (size - oldBytes > freeBytes) {
             return ["error", "capacity"];
         }
-        if (!kv.put("p_" + oid, {"rev" => rev, "h" => h, "plan" => plan})) {
+        var key = _key(oid, slot);
+        if (!kv.put(key, {"rev" => rev, "h" => h, "plan" => plan})) {
             return ["error", "capacity"];
         }
         var parts = U.arr(plan, "p") as Array;
         var newRow = [oid, rev, nowSec, U.str(plan, "ti"), U.str(plan, "date"), parts.size(), size,
-            U.str(plan, "tz")];
+            U.str(plan, "tz"), slot];
         var next = [newRow];
         for (var i = 0; i < ix.size(); i++) {
             if (i != row) {
                 next.add(ix[i]);
             }
         }
-        if (!kv.put("ix", next)) {
+        if (!kv.put("ix", {"rows" => next, "tb" => _withoutTombstone(tb, oid)})) {
+            kv.del(key);
             return ["error", "capacity"];
         }
-        // A newer put supersedes an older tombstone of the same plan.
-        _dropTombstone(kv, tb, oid);
+        if (row >= 0) {
+            kv.del(_key(oid, 1 - slot));
+        }
         return ["ok", null];
     }
 
@@ -241,60 +263,54 @@ module Inbox {
         if (oid == null || rev == null || rev < 1) {
             return ["error", "invalid"];
         }
-        var tb = tombstones(kv);
+        var state = _state(kv);
+        var tb = state["tb"] as Array;
         var tomb = _tombRev(tb, oid);
         if (tomb >= rev) {
             return tomb == rev ? ["already_applied", null] : ["stale", "revision"];
         }
-        var ix = index(kv);
+        var ix = state["rows"] as Array;
         var row = _row(ix, oid);
         if (row >= 0 && ((ix[row] as Array)[IX_REV] as Number) > rev) {
             return ["stale", "revision"];
         }
-        if (!_addTombstone(kv, tb, oid, rev)) {
+        if (!_commitDelete(kv, ix, tb, row, oid, rev)) {
             return ["error", "capacity"];
         }
-        _remove(kv, ix, row, oid);
         return ["ok", null];
     }
 
     //! Watch-side delete (REQ-WN04): tombstoned at the stored revision so a
     //! resend of the same revision cannot bring it back; hello reports it.
-    function deleteLocal(kv as Kv, id as String) as Void {
-        var ix = index(kv);
+    function deleteLocal(kv as Kv, id as String) as Boolean {
+        var state = _state(kv);
+        var ix = state["rows"] as Array;
         var row = _row(ix, id);
-        if (row < 0) {
-            return;
-        }
-        _addTombstone(kv, tombstones(kv), id, (ix[row] as Array)[IX_REV] as Number);
-        _remove(kv, ix, row, id);
+        return row < 0 || _commitDelete(kv, ix, state["tb"] as Array, row, id, (ix[row] as Array)[IX_REV] as Number);
     }
 
-    //! Removes row `row` (or none, when < 0) of the loaded index `ix`.
-    function _remove(kv as Kv, ix as Array, row as Number, id as String) as Void {
-        if (row >= 0) {
-            kv.put("ix", U.removeAt(ix, row));
-        }
-        kv.del("p_" + id);
-    }
-
-    function _addTombstone(kv as Kv, tb as Array, id as String, rev as Number) as Boolean {
+    function _commitDelete(kv as Kv, ix as Array, tb as Array, row as Number, id as String, rev as Number) as Boolean {
         var out = [[id, rev]];
         for (var i = 0; i < tb.size() && out.size() < MAX_TOMBSTONES; i++) {
             if (!U.eq((tb[i] as Array)[0] as String, id)) {
                 out.add(tb[i]);
             }
         }
-        return kv.put("tb", out);
+        if (!kv.put("ix", {"rows" => (row < 0 ? ix : U.removeAt(ix, row)), "tb" => out})) {
+            return false;
+        }
+        kv.del(_key(id, 0));
+        kv.del(_key(id, 1));
+        return true;
     }
 
-    function _dropTombstone(kv as Kv, tb as Array, id as String) as Void {
+    function _withoutTombstone(tb as Array, id as String) as Array {
         for (var i = 0; i < tb.size(); i++) {
             if (U.eq((tb[i] as Array)[0] as String, id)) {
-                kv.put("tb", U.removeAt(tb, i));
-                return;
+                return U.removeAt(tb, i);
             }
         }
+        return tb;
     }
 
     //! hello `inv`: [[id, rev], ...].

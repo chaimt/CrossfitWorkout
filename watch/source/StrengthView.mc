@@ -103,7 +103,11 @@ class StrengthView extends WatchUi.View {
         if (s.isPaused()) {
             head = "PAUSED";
         }
-        var left = sr.restLeftMs(s.clock.partRunAt(t));
+        var elapsed = s.clock.partRunAt(t);
+        if (sr.windowMs > 0) {
+            head += "  " + Fmt.clock(Fmt.countdownSeconds(sr.windowMs - elapsed));
+        }
+        var left = sr.restLeftMs(elapsed);
         if (left != null) {
             _drawRest(dc, left, head, set, unit);
         } else {
@@ -338,7 +342,7 @@ class SetEntry {
             unit = sr.defaultUnit;
         }
         if (StrengthRun.targetReps(set) < 0 || sr.buildToMax) {
-            NumPicker.open(PickerSpec.count("Reps", 99999), reps, method(:onReps));
+            NumPicker.openWithCancel(PickerSpec.count("Reps", 99999), reps, method(:onReps), method(:onCancel));
         } else {
             _askLoad();
         }
@@ -355,7 +359,12 @@ class SetEntry {
 
     function _askLoad() as Void {
         var start = load < 0 ? 0 : (load * 100).toNumber();
-        NumPicker.open(PickerSpec.weight("Load", unit), start, method(:onLoad));
+        NumPicker.openWithCancel(PickerSpec.weight("Load", unit), start, method(:onLoad),
+            editing ? null : method(:onCancel));
+    }
+
+    function onCancel() as Void {
+        session.cancelSetEntry();
     }
 
     function onLoad(value as Number) as Void {

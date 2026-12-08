@@ -1,5 +1,7 @@
 package com.wodcapture.app.ui
 
+import android.content.ClipData
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -24,13 +26,18 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.wodcapture.app.ciq.SdkState
 import com.wodcapture.app.ciq.appVersionText
+import com.wodcapture.app.data.planTitle
 import com.wodcapture.app.data.syncLogTime
 import com.wodcapture.domain.DomainJson
 import com.wodcapture.domain.load.MassMath
@@ -45,8 +52,10 @@ import com.wodcapture.domain.model.ScoreType
 import com.wodcapture.domain.model.WorkoutResult
 import com.wodcapture.domain.parser.CloudParserConfig
 import com.wodcapture.domain.parser.CostEstimator
+import com.wodcapture.domain.protocol.MessageType
 import com.wodcapture.domain.protocol.Protocol
 import com.wodcapture.domain.review.TimeText
+import kotlinx.coroutines.launch
 
 /**
  * Result history and manual entry (REQ-AL02, AL03). [logFor] opens manual entry for that workout
@@ -175,10 +184,12 @@ private fun entryKind(type: ScoreType): String = when (type) {
     else -> "text"
 }
 
-/** Watch connection (REQ-AW01–AW05): devices, install state per UUID, delivery states, Sync. */
+/** Watch connection (REQ-AW01–AW06): devices, install state per UUID, deliveries, Sync. */
 @Composable
 fun DeviceScreen(vm: AppViewModel, back: () -> Unit) {
     val uriHandler = LocalUriHandler.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     val sdk by vm.sdkState.collectAsState()
     val devices by vm.devices.collectAsState()
     val outbox by vm.outbox.collectAsState()
@@ -242,7 +253,23 @@ fun DeviceScreen(vm: AppViewModel, back: () -> Unit) {
         }
         SectionTitle("Deliveries")
         outbox.sortedByDescending { it.enqueuedAtMs }.take(30).forEach { e ->
-            Text("${syncLogTime(e.sentAtMs ?: e.enqueuedAtMs)} · ${if (e.target.appUuid == Protocol.APP_UUID_BETA) "Beta · " else ""}${e.type} ${e.objectId.take(8)} rev ${e.revision}: ${e.state.name.lowercase()}${e.reason?.let { " ($it)" } ?: ""}", style = MaterialTheme.typography.bodySmall)
+            val isPlan = e.type == MessageType.PLAN_PUT
+            val name = if (isPlan) e.planTitle ?: e.type else e.type
+            val target = if (e.target.appUuid == Protocol.APP_UUID_BETA) "Beta · " else ""
+            val detail = "${syncLogTime(e.sentAtMs ?: e.enqueuedAtMs)} · $target$name ${e.objectId.take(8)} rev ${e.revision}"
+            val status = e.state.name.lowercase() + e.reason?.let { " ($it)" }.orEmpty()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("$detail · $status", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                if (isPlan) {
+                    TextButton(onClick = {
+                        scope.launch {
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Watch plan", e.body.toString())))
+                            // Android 13 and newer already show the clipboard confirmation.
+                            if (Build.VERSION.SDK_INT < 33) vm.message.value = "Watch plan copied"
+                        }
+                    }) { Text("Copy plan") }
+                }
+            }
         }
         notices.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
     }
@@ -293,7 +320,7 @@ fun SettingsScreen(vm: AppViewModel, back: () -> Unit) {
         Toggle("Vibration", p.watch.vibration) { b -> profile { it.copy(watch = it.watch.copy(vibration = b)) } }
         Toggle("Record activity", p.watch.record) { b -> profile { it.copy(watch = it.watch.copy(record = b)) } }
         SectionTitle("Parser")
-        Toggle("Cloud parsing (Anthropic)", s.cloudParsing) { b -> vm.updateSettings { it.copy(cloudParsing = b) } }
+        Toggle("Cloud parsing (Anthropic)", s.cloudParsing) { vm.setCloudParsing(it) }
         Choice("Model", s.model, CloudParserConfig.MODELS, modifier = Modifier.fillMaxWidth()) { m -> vm.updateSettings { it.copy(model = m) } }
         Choice("Effort", s.effort, listOf("low", "medium", "high", "xhigh", "max")) { e -> vm.updateSettings { it.copy(effort = e) } }
         androidx.compose.material3.OutlinedTextField(

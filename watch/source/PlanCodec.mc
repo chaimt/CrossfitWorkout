@@ -37,6 +37,11 @@ module PlanCodec {
 
     //! Validates a WatchPlan payload; null = valid, else the ack reason.
     function validate(plan) as String? {
+        return validateSized(plan, WireSize.boundedSize(plan, WireSize.MAX_MESSAGE));
+    }
+
+    //! Reuses the size measured by phone message admission.
+    function validateSized(plan, bytes as Number) as String? {
         if (!(plan instanceof Dictionary)) {
             return "invalid";
         }
@@ -47,7 +52,7 @@ module PlanCodec {
         if (sv != SCHEMA_VERSION) {
             return "version";
         }
-        if (WireSize.exceeds(plan, WireSize.MAX_MESSAGE)) {
+        if (bytes > WireSize.MAX_MESSAGE) {
             return "size";
         }
         return _plan(plan) ? null : "invalid";
@@ -115,6 +120,8 @@ module PlanCodec {
                 || !_lines(part, "rl", MAX_ROUNDS, 16, false)
                 || !_posInt(part, "rnd", false)
                 || !_optRange(part, "att", 1, MAX_SETS)
+                || !_optRange(part, "win", 1, 7200)
+                || (part.hasKey("win") && !U.eq(mode, "build_to_max"))
                 || !_optRange(part, "ra", 0, 7200)
                 || !_optStr(part, "lv", 12)
                 || !_lines(part, "lvs", 6, 12, false)) {

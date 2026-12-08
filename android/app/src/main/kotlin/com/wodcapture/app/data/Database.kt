@@ -150,6 +150,8 @@ interface WodDao {
     fun observeWorkout(id: String): Flow<WorkoutEntity?>
 
     @Upsert fun upsertWorkout(w: WorkoutEntity)
+    @Query("UPDATE workouts SET status = 'saved', updatedAt = :nowSec WHERE id = :id AND revision = :revision AND archived = 0 AND status != 'saved'")
+    fun markWorkoutSaved(id: String, revision: Int, nowSec: Long)
     @Insert(onConflict = OnConflictStrategy.IGNORE) fun insertRevision(r: WorkoutRevisionEntity)
 
     @Upsert fun upsertJob(j: ParseJobEntity)
@@ -157,6 +159,10 @@ interface WodDao {
     @Query("SELECT * FROM parse_jobs WHERE draftId = :draftId ORDER BY createdAt DESC LIMIT 1")
     fun observeLatestJob(draftId: String): Flow<ParseJobEntity?>
     @Query("UPDATE parse_jobs SET state = 'CANCELLED' WHERE state IN ('QUEUED','RUNNING')") fun cancelAllJobs()
+    @Query("SELECT * FROM parse_jobs WHERE state IN ('QUEUED','RUNNING')") fun activeParseJobs(): List<ParseJobEntity>
+
+    @Transaction
+    fun cancelActiveParses() = activeParseJobs().forEach { cancelParse(it.jobId) }
 
     /** Re-read the job under the write lock so start cannot undo a concurrent cancel. */
     @Transaction
@@ -175,7 +181,8 @@ interface WodDao {
         val row = job(id) ?: return
         if (row.state != JobState.QUEUED.name && row.state != JobState.RUNNING.name) return
         upsertJob(row.copy(state = JobState.CANCELLED.name))
-        workout(row.draftId)?.let { upsertWorkout(it.copy(status = "draft")) }
+        val draft = workout(row.draftId)
+        if (draft?.status == "parsing" && draft.revision == row.draftRevision) upsertWorkout(draft.copy(status = "draft"))
     }
 
     /** Commit against current rows so cancellation, deletion, and edits cannot be overwritten. */
@@ -187,7 +194,7 @@ interface WodDao {
         if (job.state != JobState.RUNNING) return job
         if (stopped || current == null || current.archived) {
             val cancelled = ParseJobs.cancel(job)
-            upsertJob(row.copy(state = cancelled.state.name))
+            cancelParse(id)
             return cancelled
         }
         val (done, completion) = ParseJobs.complete(job, outcome, current.revision)

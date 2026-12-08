@@ -58,6 +58,10 @@ function testWireSizeMatchesCompactJson(logger as Test.Logger) as Boolean {
     Test.assertEqual(36, WireSize.size({"a" => "hé\"x", "b" => [1, true, null, 2.5]}));
     Test.assertEqual(4, WireSize.utf8Bytes("abcd"));
     Test.assertEqual(2, WireSize.utf8Bytes("é"));
+    var nested = {"e" => [], "d" => {"été" => "line\nquote\""}, "a" => [[], {}]};
+    var exact = WireSize.size(nested);
+    Test.assertEqual(exact, WireSize.boundedSize(nested, exact));
+    Test.assert(WireSize.boundedSize(nested, exact - 1) > exact - 1);
     return true;
 }
 

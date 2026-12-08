@@ -9,6 +9,9 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+internal val OutboxEntry.planTitle: String?
+    get() = ((body["p"] as? JsonObject)?.get("ti") as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+
 /** Log actual transport transitions; SDK send success alone is not watch confirmation. */
 fun planSyncNotices(before: List<OutboxEntry>, after: List<OutboxEntry>): List<String> {
     val previous = before.associateBy { it.target to it.messageId }
@@ -16,9 +19,7 @@ fun planSyncNotices(before: List<OutboxEntry>, after: List<OutboxEntry>): List<S
         if (entry.type != MessageType.PLAN_PUT) return@mapNotNull null
         val old = previous[entry.target to entry.messageId]
         if (old?.state == entry.state && old.reason == entry.reason) return@mapNotNull null
-        val payload = entry.body["p"] as? JsonObject
-        val title = (payload?.get("ti") as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
-            ?: "Plan ${entry.objectId.take(8)}"
+        val title = entry.planTitle ?: "Plan ${entry.objectId.take(8)}"
         val plan = "$title (rev ${entry.revision})"
         val kind = if (entry.revision > 1) "updated plan" else "new plan"
         val reason = entry.reason?.let { ": $it" }.orEmpty()

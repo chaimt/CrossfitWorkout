@@ -15,7 +15,7 @@ import Toybox.Lang;
 module Proto {
 
     const VERSION = 1;
-    const APP_VERSION = "0.1.3";
+    const APP_VERSION = "0.1.5";
     const DEVICE = "fr965";
     const CAPABILITIES = ["for_time", "amrap", "emom", "tabata", "intervals", "max_effort",
         "strength_sets", "build_to_max", "manual"] as Array<String>;
@@ -87,6 +87,11 @@ module Proto {
     //! Boolean, "hello" => Boolean, "inbox" => Boolean (plans changed),
     //! "delivered" => Number}. `free` = admissible bytes for new plans.
     function handle(kv as Kv, msg, nowSec as Number, free as Number) as Dictionary {
+        return handleMeasured(kv, msg, nowSec, free, null);
+    }
+
+    //! The receive timer may already have measured a plan on an earlier tick.
+    function handleMeasured(kv as Kv, msg, nowSec as Number, free as Number, planBytes as Number?) as Dictionary {
         var res = {"out" => [], "drain" => false, "hello" => false, "inbox" => false, "delivered" => 0};
         if (!(msg instanceof Dictionary)) {
             return res;
@@ -128,7 +133,7 @@ module Proto {
             return res;
         }
         if (t.equals("plan.put")) {
-            _planPut(kv, msg, mid, oid, rev, g, nowSec, free, res);
+            _planPut(kv, msg, mid, oid, rev, g, nowSec, free, res, planBytes);
         } else if (t.equals("plan.del")) {
             var r = Inbox.acceptGeneration(kv, g) ? Inbox.del(kv, oid, rev) : ["error", "capacity"];
             _reply(res, "plan.ack", mid, oid, rev, r, g, nowSec);
@@ -158,14 +163,32 @@ module Proto {
         return res;
     }
 
+    //! Size the header separately so the same payload byte count covers both
+    //! whole-envelope admission and inbox storage. A 0 placeholder keeps
+    //! the header's commas and brackets identical.
+    function planMessageBytes(msg as Dictionary) as Number {
+        var header = U.copyDict(msg);
+        var payload = header.get("p");
+        header.put("p", 0);
+        var limit = WireSize.MAX_MESSAGE;
+        var headerBytes = WireSize.boundedSize(header, limit) - 1;
+        if (headerBytes >= limit) {
+            return limit + 1;
+        }
+        var budget = limit - headerBytes;
+        var bytes = WireSize.boundedSize(payload, budget);
+        return bytes > budget ? limit + 1 : bytes;
+    }
+
     function _planPut(kv as Kv, msg as Dictionary, mid as String, oid as String?, rev as Number?,
-            g as Number, nowSec as Number, free as Number, res as Dictionary) as Void {
+            g as Number, nowSec as Number, free as Number, res as Dictionary, planBytes as Number?) as Void {
+        var size = planBytes == null ? planMessageBytes(msg) : planBytes;
         var r = null;
-        if (WireSize.exceeds(msg, WireSize.MAX_MESSAGE)) {
+        if (size > WireSize.MAX_MESSAGE) {
             r = ["error", "size"];
         } else {
             r = Inbox.acceptGeneration(kv, g)
-                ? Inbox.put(kv, oid, rev, msg.get("p"), nowSec, free) : ["error", "capacity"];
+                ? Inbox.putSized(kv, oid, rev, msg.get("p"), nowSec, free, size) : ["error", "capacity"];
         }
         _reply(res, "plan.ack", mid, oid, rev, r, g, nowSec);
         res["inbox"] = U.eq(r[0] as String, "ok");

@@ -26,11 +26,11 @@ data class ExpandedRound(val index: Int, val steps: List<Step>) {
         }
 }
 
-/** Shape of the body for display/scoring: optional buy-in, a round program, optional cash-out. */
+/** Shape of the body for display/scoring: a round program and optional surrounding instructions. */
 data class RoundProgram(
-    val buyIn: List<Item>,
+    val before: List<BodyNode>,
     val rounds: List<ExpandedRound>,
-    val cashOut: List<Item>,
+    val after: List<BodyNode>,
     /** The repeated top-level group, or `null` when the body is a single pass. */
     val group: Group?,
 )
@@ -41,14 +41,48 @@ data class RoundProgram(
  */
 class RepSchemeExpander {
 
+    companion object {
+        const val PROGRESSIVE_ROUNDS = 30
+        const val MAX_EXPANDED_STEPS = 2_000
+    }
+
+    private fun topGroup(body: List<BodyNode>): Group? =
+        body.filterIsInstance<Group>().singleOrNull()?.takeIf { it.kind == GroupKind.ROUNDS || it.kind == GroupKind.SEQUENCE }
+
+    /** Rests outside the main group need a manually paced transition. */
+    fun hasSurroundingRest(body: List<BodyNode>): Boolean =
+        topGroup(body) != null && body.any { it is Rest }
+
+    /** Count before expanding, saturating at the first value above the budget. */
+    fun exceedsStepLimit(body: List<BodyNode>, progressiveRounds: Int): Boolean {
+        val count = if (topGroup(body) == null && body.any { it is Item && it.progression != null }) progressiveRounds else 1
+        return repeatedSteps(body, count) > MAX_EXPANDED_STEPS
+    }
+
+    private fun repeatedSteps(nodes: List<BodyNode>, count: Int): Long =
+        if (count <= 0) 0 else (count - 1L) * stepCount(nodes, isLast = false) + stepCount(nodes, isLast = true)
+
+    private fun stepCount(nodes: List<BodyNode>, isLast: Boolean): Long {
+        var steps = 0L
+        for (node in nodes) {
+            steps += when (node) {
+                is Item -> 1
+                is Rest -> if (isLast && node.betweenOnly) 0 else 1
+                is Group -> repeatedSteps(node.children, roundCount(node))
+            }
+            if (steps > MAX_EXPANDED_STEPS) return MAX_EXPANDED_STEPS + 1L
+        }
+        return steps
+    }
+
     /**
      * Expands [body]. A body with one top-level rounds group (plus buy-in/cash-out items) yields
      * that group's rounds; otherwise the whole body is one round. [progressiveRounds] is how many
      * rounds to compile for an open-ended progressive AMRAP.
      */
     fun program(body: List<BodyNode>, progressiveRounds: Int = 1): RoundProgram {
-        val groups = body.filterIsInstance<Group>().filter { it.kind == GroupKind.ROUNDS || it.kind == GroupKind.SEQUENCE }
-        val top = groups.singleOrNull()?.takeIf { g -> body.all { it === g || it is Item || it is Rest } }
+        require(!exceedsStepLimit(body, progressiveRounds)) { "Workout exceeds $MAX_EXPANDED_STEPS expanded steps" }
+        val top = topGroup(body)
         if (top == null) {
             val single = body.any { it is Item && it.progression != null }
             val count = if (single) progressiveRounds else 1
@@ -56,8 +90,8 @@ class RepSchemeExpander {
             return RoundProgram(emptyList(), rounds, emptyList(), null)
         }
         val idx = body.indexOf(top)
-        val before = body.subList(0, idx).filterIsInstance<Item>()
-        val after = body.subList(idx + 1, body.size).filterIsInstance<Item>()
+        val before = body.subList(0, idx)
+        val after = body.subList(idx + 1, body.size)
         val n = roundCount(top)
         val rounds = (0 until n).map { r -> ExpandedRound(r, expandNodes(top.children, r, top, isLast = r == n - 1)) }
         return RoundProgram(before, rounds, after, top)

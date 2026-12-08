@@ -23,6 +23,7 @@ class MemoryDao {
         } else when (method.name) {
             "workout" -> workouts[values[0]]
             "job" -> jobs[values[0]]
+            "activeParseJobs" -> jobs.values.filter { it.state == "QUEUED" || it.state == "RUNNING" }
             "upsertWorkout" -> (values[0] as WorkoutEntity).let { workouts[it.id] = it; Unit }
             "upsertJob" -> (values[0] as ParseJobEntity).let { jobs[it.jobId] = it; Unit }
             "outbox" -> outbox.values.toList()

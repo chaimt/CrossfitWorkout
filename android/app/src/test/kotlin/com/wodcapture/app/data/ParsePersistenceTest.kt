@@ -30,6 +30,19 @@ class ParsePersistenceTest {
     }
 
     @Test
+    fun disablingCloudCancelsQueuedAndRunningJobsWithoutChangingSavedWorkouts() {
+        val queued = row.copy(jobId = "queued", draftId = "other", state = JobState.QUEUED.name)
+        memory.jobs[queued.jobId] = queued
+        memory.workouts[queued.draftId] = draft.copy(id = queued.draftId, revision = 2, status = "saved")
+        memory.dao.cancelActiveParses()
+        memory.dao.completeParse(row.jobId, success, 3, false)
+        assertTrue(memory.jobs.values.all { it.state == JobState.CANCELLED.name })
+        assertEquals("draft", memory.workouts[draft.id]!!.status)
+        assertEquals("saved", memory.workouts[queued.draftId]!!.status)
+        assertNull(memory.workouts[draft.id]!!.parseJson)
+    }
+
+    @Test
     fun deletedJobIsNotRecreatedByLateOutput() {
         memory.jobs.clear()
         assertNull(memory.dao.completeParse("job", success, 2, false))

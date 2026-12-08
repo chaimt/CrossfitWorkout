@@ -43,6 +43,17 @@ def test_plan_fits_phone_budget() -> None:
     assert validate.encoded_size(doc) <= validate.PHONE_BUDGET_BYTES
 
 
+def test_build_window_is_optional_and_only_applies_to_build_to_max(validator: validate.Draft202012Validator) -> None:
+    doc = json.loads((WIRE / "valid" / "plan.put.json").read_text())
+    part = next(p for p in doc["p"]["p"] if p["mode"] == "strength_sets")
+    part["win"] = 900
+    assert validate.errors_for(doc, validator)
+    part["mode"] = "build_to_max"
+    assert validate.errors_for(doc, validator) == []
+    part["win"] = 7201
+    assert validate.errors_for(doc, validator)
+
+
 def test_no_nulls_anywhere_in_valid_fixtures() -> None:
     """The Connect IQ Android SDK cannot serialize null (protocol §1)."""
 

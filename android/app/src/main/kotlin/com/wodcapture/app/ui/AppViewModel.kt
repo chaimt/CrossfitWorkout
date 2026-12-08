@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
@@ -131,14 +132,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Explicit Parse intent with current consent queues a cloud job (REQ-AX16, AX10). */
     fun parse(draftId: String) = viewModelScope.launch(Dispatchers.IO) {
-        val s = c.settings.current()
-        if (!s.cloudParsing || !s.consentGiven) { message.value = "Cloud parsing is off or not consented"; return@launch }
-        if (!c.secrets.hasApiKey()) { message.value = "Add your Anthropic API key in Settings"; return@launch }
-        val draft = dao.workout(draftId) ?: return@launch
-        val jobId = c.ids.newId()
-        dao.upsertJob(ParseJobEntity(jobId, draftId, draft.revision, JobState.QUEUED.name, 0, null, nowSec()))
-        c.workouts.setStatus(draft, "parsing")
-        ParseWorker.enqueue(getApplication(), jobId, draftId)
+        c.parseConsent.withLock {
+            val s = c.settings.current()
+            if (!s.cloudParsing || !s.consentGiven) { message.value = "Cloud parsing is off or not consented"; return@withLock }
+            if (!c.secrets.hasApiKey()) { message.value = "Add your Anthropic API key in Settings"; return@withLock }
+            val draft = dao.workout(draftId) ?: return@withLock
+            val jobId = c.ids.newId()
+            dao.upsertJob(ParseJobEntity(jobId, draftId, draft.revision, JobState.QUEUED.name, 0, null, nowSec()))
+            c.workouts.setStatus(draft, "parsing")
+            ParseWorker.enqueue(getApplication(), jobId, draftId)
+        }
     }
 
     /** Cancel: prevents future sends; a late response is ignored (REQ-AX18). */
@@ -187,10 +190,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * (REQ-DM12), then the linked workout is saved and compiled.
      */
     fun sendToWatch(entity: WorkoutEntity, edited: Workout, levels: Map<String, String>) = viewModelScope.launch(Dispatchers.IO) {
-        // linkOrAdd stores any new library rows without touching the workout row; saveRevision
-        // then persists the linked plan only when it differs (idempotent, no empty revisions).
+        // Approval saves the workout even when the reviewed prescription is unchanged.
         val taught = c.movements.linkOrAdd(edited, nowSec())
-        val saved = if (DomainJson.encodeWorkout(taught) != entity.workoutJson) c.workouts.saveRevision(entity, taught, nowSec()) else entity
+        val saved = if (DomainJson.encodeWorkout(taught) == entity.workoutJson) {
+            c.workouts.markSaved(entity, nowSec())
+            entity
+        } else {
+            c.workouts.saveRevision(entity, taught, nowSec())
+        }
         val workout = DomainJson.decodeWorkout(saved.workoutJson)
         val target = c.currentTarget() ?: run { message.value = "No watch selected (Device screen)"; return@launch }
         c.sync.execute {
@@ -378,6 +385,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteResult(id: String) = viewModelScope.launch(Dispatchers.IO) { c.workouts.deleteResult(id) }
 
     fun updateSettings(f: (AppSettings) -> AppSettings) = viewModelScope.launch { c.settings.update(f) }
+
+    fun setCloudParsing(enabled: Boolean) = viewModelScope.launch(Dispatchers.IO) { c.setCloudParsing(enabled) }
 
     /** A lift entered by hand on the 1RM screen; stored as a profile rep max so % 1RM loads use it too (REQ-AL07, DM10). */
     fun addRepMax(rm: RepMax) = updateRepMaxes { TopLifts.withEntry(it, rm) }.also { message.value = "Lift saved" }

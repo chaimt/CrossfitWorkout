@@ -59,6 +59,7 @@ class StrengthRun {
     var current as Number = 0;
     //! Attempt limit for build_to_max.
     var attemptLimit as Number = 30;
+    var windowMs as Number = 0;
     //! Rest start (part ms) and length; restStartMs < 0 = no rest running.
     var restStartMs as Number = -1;
     var restMs as Number = 0;
@@ -75,6 +76,8 @@ class StrengthRun {
         sets = s == null ? [] : s.slice(0, null);
         var att = U.num(part, "att");
         attemptLimit = att == null ? MAX_SETS : U.clamp(att, 1, MAX_SETS);
+        var win = U.num(part, "win");
+        windowMs = buildToMax && win != null ? win * 1000 : 0;
         defaultUnit = unit;
     }
 
@@ -96,6 +99,21 @@ class StrengthRun {
 
     function isFinished() as Boolean {
         return ended || current >= total();
+    }
+
+    //! Saves the editable state while the session tries to commit an action.
+    function snapshot() as Array {
+        return [sets.slice(0, null), logs.slice(0, null), current, restStartMs, restMs, ended, tweak];
+    }
+
+    function restoreMutation(state as Array) as Void {
+        sets = state[0] as Array;
+        logs = state[1] as Array;
+        current = state[2] as Number;
+        restStartMs = state[3] as Number;
+        restMs = state[4] as Number;
+        ended = state[5] as Boolean;
+        tweak = state[6] as Float;
     }
 
     //! Target reps of a set, or -1 when unresolved (range / max).
@@ -310,10 +328,12 @@ class StrengthRun {
         if (logs.size() == 0) {
             return false;
         }
-        var last = logs[logs.size() - 1] as Array;
+        var i = logs.size() - 1;
+        var last = (logs[i] as Array).slice(0, null);
         last[SR_REPS] = reps;
         last[SR_LOAD] = _wireLoad(load);
         last[SR_STATUS] = status;
+        logs[i] = last;
         return true;
     }
 

@@ -90,6 +90,9 @@ class WorkoutRepository(
 
     fun setStatus(entity: WorkoutEntity, status: String) = dao.upsertWorkout(entity.copy(status = status))
 
+    /** Approval of identical content makes it a saved workout without creating an empty revision. */
+    fun markSaved(entity: WorkoutEntity, nowSec: Long) = dao.markWorkoutSaved(entity.id, entity.revision, nowSec)
+
     /** Delete = archive the visible entry (REQ-DM27). */
     fun archive(id: String) { dao.workout(id)?.let { dao.upsertWorkout(it.copy(archived = true)) } }
 

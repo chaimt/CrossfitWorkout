@@ -120,6 +120,32 @@ function testTombstoneBlocksDelayedPut(logger as Test.Logger) as Boolean {
 }
 
 (:test)
+function testInboxCommitFailureKeepsLegacyRevisionRunnable(logger as Test.Logger) as Boolean {
+    var kv = new FailingSessionKv();
+    var p = Fx.plan();
+    var id = U.str(p, "id") as String;
+    var oldRow = [id, 2, 100, "Old", "2026-11-03", 2, 1774, "UTC"];
+    kv.put("ix", [oldRow]);
+    kv.put("p_" + id, {"rev" => 2, "h" => WireSize.hash(p), "plan" => p});
+    Test.assertEqual(2, U.num(Inbox.plan(kv, id), "rev"));
+    var updated = Fx.plan();
+    updated["rev"] = 3;
+
+    kv.failKey = "ix";
+    Fx.eqs("capacity", Inbox.put(kv, id, 3, updated, 101, 100000)[1] as String);
+    Fx.eqs("capacity", Inbox.del(kv, id, 3)[1] as String);
+    Test.assertEqual(2, U.num(Inbox.plan(kv, id), "rev"));
+    Test.assertEqual(2, Inbox.inventory(kv)[0][1]);
+    Test.assertEqual(0, Inbox.tombstones(kv).size());
+
+    kv.failKey = null;
+    Fx.eqs("ok", Inbox.put(kv, id, 3, updated, 102, 100000)[0] as String);
+    Test.assertEqual(3, U.num(Inbox.plan(kv, id), "rev"));
+    Fx.eqs("already_applied", Inbox.put(kv, id, 3, updated, 103, 100000)[0] as String);
+    return true;
+}
+
+(:test)
 function testInboxRejectsAtomicallyAndBoundsCapacity(logger as Test.Logger) as Boolean {
     var kv = new MemKv();
     var bad = Fx.plan();
@@ -318,13 +344,14 @@ function testLaunchSkipsCorruptStoredRows(logger as Test.Logger) as Boolean {
     var kv = new MemKv();
     // Well-formed inbox plan plus stranded rows: short, wrong types, non-row.
     Fx.eqs("ok", Inbox.put(kv, "10000000-0000-4000-8000-000000000001", 2, Fx.plan(), 1, 100000)[0] as String);
-    var ix = kv.get("ix") as Array;
+    var state = kv.get("ix") as Dictionary;
+    var ix = state["rows"] as Array;
     ix.add(["short"]);
     ix.add([42, "rev", "recv", "title", "date", "parts", "bytes", "tz"]);
     ix.add("not-a-row");
-    kv.put("ix", ix);
+    kv.put("ix", state);
     Test.assertEqual(1, Inbox.index(kv).size());
-    Test.assertEqual(1, (kv.get("ix") as Array).size());
+    Test.assertEqual(1, ((kv.get("ix") as Dictionary)["rows"] as Array).size());
     // History: one valid row plus short and mistyped rows.
     History.add(kv, "ok-row", History.KIND_RESULT, "T", "A", 1, "1:00", "completed", {"id" => "ok-row"});
     var hx = kv.get("hx") as Array;

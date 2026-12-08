@@ -2,13 +2,22 @@ package com.wodcapture.domain.plan
 
 import com.wodcapture.domain.Fixtures
 import com.wodcapture.domain.TestSupport
+import com.wodcapture.domain.fid
 import com.wodcapture.domain.model.BodyTree
+import com.wodcapture.domain.model.BuildToMax
+import com.wodcapture.domain.model.Emom
+import com.wodcapture.domain.model.Fallback
+import com.wodcapture.domain.model.FallbackTimer
 import com.wodcapture.domain.model.ForTime
+import com.wodcapture.domain.model.Group
 import com.wodcapture.domain.model.Item
 import com.wodcapture.domain.model.MassUnit
 import com.wodcapture.domain.model.Part
 import com.wodcapture.domain.model.RepTarget
+import com.wodcapture.domain.model.Rest
+import com.wodcapture.domain.model.Station
 import com.wodcapture.domain.model.StrengthSet
+import com.wodcapture.domain.model.Tabata
 import com.wodcapture.domain.model.Workout
 import com.wodcapture.domain.protocol.EnvelopeCodec
 import com.wodcapture.domain.protocol.WatchPlanCodec
@@ -24,6 +33,67 @@ class PlanCompilerTest {
     private val compiler = PlanCompiler(TestSupport.catalog)
 
     private fun success(r: CompileResult) = assertIs<CompileResult.Success>(r, (r as? CompileResult.Failure)?.errors.toString())
+
+    @Test
+    fun invalidTimerReferencesAreBlockedBeforeCompilation() {
+        val base = Fixtures.h10.expected
+        val original = base.parts.first()
+        val item = BodyTree.items(original.body).first()
+        val rest = Rest(fid(99, 2, 1), sec = 60)
+        val restOnly = Group(fid(99, 2, 2), children = listOf(rest))
+        val invalid = listOf(
+            original.copy(format = Tabata(blocks = listOf(rest.id)), body = listOf(item, rest)) to "invalid_block",
+            original.copy(format = Tabata(), body = listOf(item, restOnly)) to "invalid_block",
+            original.copy(format = Emom(60, 2, listOf(Station(restOnly.id))), body = listOf(item, restOnly)) to "invalid_station",
+        )
+        for ((part, code) in invalid) {
+            val result = compiler.compile(base.copy(parts = listOf(part)), TestSupport.profile, Fixtures.h10.identity)
+            assertTrue(assertIs<CompileResult.Failure>(result).errors.any { it.code == code })
+        }
+    }
+
+    @Test
+    fun reviewedManualTimerPreservesRestsOnBothSidesOfRounds() {
+        val base = Fixtures.h10.expected
+        val original = base.parts.first()
+        val movement = BodyTree.items(original.body).first().copy(name = "Burpee", displayName = null, movementId = null)
+        val part = original.copy(format = ForTime(480), body = listOf(
+            Rest(fid(99, 2, 1), sec = 60),
+            Group(fid(99, 2, 2), repeat = 2, children = listOf(movement)),
+            Rest(fid(99, 2, 3), sec = 30, inClock = false),
+        ))
+        fun compile(p: Part) = compiler.compile(base.copy(parts = listOf(p)), TestSupport.profile, Fixtures.h10.identity)
+        assertTrue(assertIs<CompileResult.Failure>(compile(part)).errors.any { it.code == "fallback_required" })
+        val manual = success(compile(part.copy(fallback = Fallback(true, FallbackTimer.COUNT_UP)))).plan.p.single()
+        assertEquals("manual", manual.mode)
+        assertEquals(480, manual.seg!!.single().cap)
+        assertEquals("Rest 0:30 (pause clock)", manual.ln.last())
+        assertTrue(manual.ln.indexOfFirst { it.startsWith("Rest 1:00") } in 0 until manual.ln.indexOfFirst { "Burpee" in it })
+        val countdown = success(compile(part.copy(fallback = Fallback(true, FallbackTimer.COUNT_DOWN)))).plan.p.single()
+        assertEquals(480, countdown.seg!!.single().d)
+    }
+
+    @Test
+    fun expansionLimitCountsNestedStepsBeforeMaterializingThem() {
+        val base = Fixtures.h10.expected
+        val original = base.parts.first()
+        val item = BodyTree.items(original.body).first()
+        val nested = (1..3).fold(item as com.wodcapture.domain.model.BodyNode) { child, i ->
+            Group(fid(99, 2, i), repeat = 200, children = listOf(child))
+        }
+        val result = compiler.compile(base.copy(parts = listOf(original.copy(body = listOf(nested)))), TestSupport.profile, Fixtures.h10.identity)
+        assertTrue(assertIs<CompileResult.Failure>(result).errors.any { it.code == "over_limit" && "expanded steps" in it.message })
+    }
+
+    @Test
+    fun buildToMaxWindowIsSentAsAnOptionalWireField() {
+        val base = Fixtures.h2.expected
+        val part = base.parts.first().copy(format = BuildToMax(windowSec = 900, attemptLimit = 5))
+        val built = success(compiler.compile(base.copy(parts = listOf(part)), TestSupport.profile, Fixtures.h2.identity)).plan
+        assertEquals(5, built.p.single().att)
+        assertEquals(900, built.p.single().win)
+        assertEquals(built, WatchPlanCodec.parse(WatchPlanCodec.toJson(built)))
+    }
 
     /** The shared wire fixture's inputs: strength 5x3 @80% (1RM 125 kg) + Fran, male, kg. */
     private fun sharedFixtureWorkout(): Workout {

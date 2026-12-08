@@ -46,6 +46,7 @@
         "rnd": { "$ref": "#/$defs/posInt" },
         "sets": { "type": "array", "minItems": 1, "maxItems": 30, "items": { "$ref": "#/$defs/set" } },
         "att": { "type": "integer", "minimum": 1, "maximum": 30 },
+        "win": { "type": "integer", "minimum": 1, "maximum": 7200 },
         "sc": { "$ref": "#/$defs/score" },
         "ld": { "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/loadItem" } },
         "ra": { "$ref": "#/$defs/nonNegInt" },
@@ -57,6 +58,10 @@
           "if": { "properties": { "mode": { "enum": ["strength_sets", "build_to_max"] } } },
           "then": { "required": ["sets"] },
           "else": { "required": ["seg"] }
+        },
+        {
+          "if": { "required": ["win"] },
+          "then": { "properties": { "mode": { "const": "build_to_max" } } }
         },
         {
           "if": { "properties": { "fb": { "const": true } } },

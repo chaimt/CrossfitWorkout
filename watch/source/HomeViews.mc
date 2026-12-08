@@ -298,7 +298,11 @@ class PlanDelegate extends WatchUi.Menu2InputDelegate {
                 WatchUi.requestUpdate();
                 return;
             }
-            Inbox.deleteLocal(CoachApp.instance().kv, _menu.planId);
+            if (!Inbox.deleteLocal(CoachApp.instance().kv, _menu.planId)) {
+                item.setSubLabel("Storage error - retry");
+                WatchUi.requestUpdate();
+                return;
+            }
             CoachApp.instance().onInboxChanged();
             WatchUi.popView(WatchUi.SLIDE_RIGHT);
         } else if (id instanceof Number) {

@@ -22,7 +22,9 @@ import com.wodcapture.domain.parser.ParseOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -46,7 +48,10 @@ class ParseWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val draft = dao.workout(jobRow.draftId)
         val settings = c.settings.current()
         val images = draft?.let { Json.decodeFromString(ListSerializer(String.serializer()), it.imagePaths) }.orEmpty().map(::File)
-        val job = dao.startParse(jobId, JobPreconditions(settings.cloudParsing && settings.consentGiven, draft != null && !draft.archived && images.all { it.exists() }))
+        suspend fun consentIsCurrent(): Boolean = c.settings.current().let { it.cloudParsing && it.consentGiven }
+        val job = c.parseConsent.withLock {
+            dao.startParse(jobId, JobPreconditions(consentIsCurrent(), draft != null && !draft.archived && images.all { it.exists() }))
+        }
             ?: return Result.success()
         if (job.state != JobState.RUNNING.name) return Result.success()
         val key = c.secrets.apiKey() ?: run {
@@ -58,7 +63,11 @@ class ParseWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val input = ParseInput(images = images.map { ImageInput(it.readBytes()) }, text = draft!!.rawText)
         val outcome = try {
             // Interruptible: stopping the worker interrupts a backoff sleep or an in-flight request.
-            runInterruptible { parser.parse(input) { isStopped || dao.job(jobId)?.state != JobState.RUNNING.name } }
+            runInterruptible {
+                parser.parse(input) {
+                    isStopped || dao.job(jobId)?.state != JobState.RUNNING.name || !runBlocking { consentIsCurrent() }
+                }
+            }
         } catch (e: CancellationException) {
             // Never leave the job RUNNING and the draft stuck in "parsing" (REQ-AX18).
             withContext(NonCancellable) {
@@ -66,7 +75,11 @@ class ParseWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             }
             throw e
         }
-        val done = dao.completeParse(jobId, outcome, System.currentTimeMillis() / 1000, isStopped)
+        val done = c.parseConsent.withLock {
+            val cancelled = isStopped || !consentIsCurrent() ||
+                (outcome is ParseOutcome.Failure && outcome.error == ParseError.Cancelled)
+            dao.completeParse(jobId, outcome, System.currentTimeMillis() / 1000, cancelled)
+        }
         if (done?.state == JobState.READY) {
             runCatching {
                 val draftId = dao.job(jobId)?.draftId ?: jobRow.draftId

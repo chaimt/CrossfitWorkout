@@ -96,8 +96,12 @@ class PickerSpec {
 module NumPicker {
 
     function open(spec as PickerSpec, value as Number, onAccept as Method) as Void {
+        openWithCancel(spec, value, onAccept, null);
+    }
+
+    function openWithCancel(spec as PickerSpec, value as Number, onAccept as Method, onCancel as Method?) as Void {
         var v = new NumPickerView(spec, value);
-        WatchUi.pushView(v, new NumPickerDelegate(v, onAccept), WatchUi.SLIDE_UP);
+        WatchUi.pushView(v, new NumPickerDelegate(v, onAccept, onCancel), WatchUi.SLIDE_UP);
     }
 }
 
@@ -197,14 +201,16 @@ class NumPickerDelegate extends WatchUi.BehaviorDelegate {
 
     private var _view as NumPickerView;
     private var _onAccept as Method;
+    private var _onCancel as Method?;
     private var _timer as Timer.Timer? = null;
     private var _dir as Number = 0;
     private var _repeats as Number = 0;
 
-    function initialize(view as NumPickerView, onAccept as Method) {
+    function initialize(view as NumPickerView, onAccept as Method, onCancel as Method?) {
         BehaviorDelegate.initialize();
         _view = view;
         _onAccept = onAccept;
+        _onCancel = onCancel;
     }
 
     const STREAK_MS = 400;
@@ -288,6 +294,8 @@ class NumPickerDelegate extends WatchUi.BehaviorDelegate {
     function onBack() as Boolean {
         _stop();
         WatchUi.popView(WatchUi.SLIDE_DOWN);
+        var cancel = _onCancel;
+        if (cancel != null) { cancel.invoke(); }
         return true;
     }
 

@@ -87,7 +87,7 @@ class MetconRun {
     //! LAP at part time `ms`. Returns LAP_OK, LAP_IGNORED (after finish /
     //! cap) or LAP_LIMIT (event bound reached; REQ-WO05 never wraps).
     function lap(ms as Number, segRound as Number) as Number {
-        if (finishMs >= 0 || cappedAtMs >= 0) {
+        if (finishMs >= 0 || cappedAtMs >= 0 || (capMs > 0 && ms > capMs)) {
             return LAP_IGNORED;
         }
         if (events.size() >= maxEvents) {
@@ -108,7 +108,7 @@ class MetconRun {
 
     //! Compensating undo of the latest round / movement (REQ-DM25).
     function undo(ms as Number) as Boolean {
-        if (finishMs >= 0 || cappedAtMs >= 0 || events.size() >= maxEvents) {
+        if (finishMs >= 0 || cappedAtMs >= 0 || events.size() >= maxEvents || (capMs > 0 && ms > capMs)) {
             return false;
         }
         if (_lastUndoable() < 0) {
@@ -157,8 +157,9 @@ class MetconRun {
             var kind = e[1] as String;
             var ms = e[2] as Number;
             if (kind.equals("fin")) {
-                if (ms <= limit && cappedAtMs < 0) {
+                if (ms <= limit && (cappedAtMs < 0 || ms <= cappedAtMs)) {
                     finishMs = ms;
+                    cappedAtMs = -1;
                 }
             } else if (kind.equals("cap")) {
                 if (finishMs < 0) {

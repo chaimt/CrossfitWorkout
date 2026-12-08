@@ -36,6 +36,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -61,6 +63,7 @@ class AppContainer(context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val db: WodDatabase = Room.databaseBuilder(context, WodDatabase::class.java, "wod.db").build()
     val settings = SettingsStore(context)
+    internal val parseConsent = Mutex()
     val secrets = SecretStore(context)
     /** Persistent movement library: seed catalog plus athlete-added movements (REQ-DM12). */
     val movements = MovementLibrary(db)
@@ -147,6 +150,11 @@ class AppContainer(context: Context) {
     fun onSettingsChanged(s: AppSettings) {
         selected = s
         generation = s.generation
+    }
+
+    suspend fun setCloudParsing(enabled: Boolean) = parseConsent.withLock {
+        if (!enabled) db.dao().cancelActiveParses()
+        settings.update { it.copy(cloudParsing = enabled) }
     }
 
     fun clearNotices() {

@@ -187,7 +187,7 @@ private class PartCompiler(
     private fun metcon(mode: String, f: Format): WatchPart? {
         val forTime = f as? ForTime
         val amrap = f as? Amrap
-        val program = expander.program(part.body, progressiveRounds = PROGRESSIVE_ROUNDS)
+        val program = expander.program(part.body, progressiveRounds = if (amrap != null) RepSchemeExpander.PROGRESSIVE_ROUNDS else 1)
         headerLines(f, program)
         bodyLines(program)
         val movements = programItems(program).map { mvLine(it) ?: return null }
@@ -231,8 +231,12 @@ private class PartCompiler(
             repeat(count) { i -> seg += WatchSegment(k = "work", d = interval, lb = intervalLabel(i, interval), ix = i) }
         } else {
             mv = stations.map { st ->
-                val item = st.nodeId?.let { id -> items.firstOrNull { it.id == id } }
-                if (item == null) "Rest" else mvLine(item, st.workSec) ?: return null
+                val id = st.nodeId
+                if (id == null) "Rest" else {
+                    val item = items.firstOrNull { it.id == id }
+                        ?: return fail("invalid_station", "An EMOM station must reference a movement", id)
+                    mvLine(item, st.workSec) ?: return null
+                }
             }
             mv.forEachIndexed { i, text -> addWrapped("${i + 1}: $text") }
             repeat(count) { i ->
@@ -254,10 +258,16 @@ private class PartCompiler(
     private fun tabata(f: Tabata): WatchPart? {
         val blocks = if (f.blocks.isNotEmpty()) f.blocks.mapNotNull { id -> BodyTree.find(part.body, id) }
         else part.body.filter { it is Item || it is Group }
+        val withinBlockRests = if (f.restSec > 0) (f.rounds - 1L) * blocks.size else 0
+        val betweenBlockRests = if (f.restSec > 0 || f.restBetweenBlocksSec > 0) blocks.size - 1 else 0
+        if (f.rounds.toLong() * blocks.size + withinBlockRests + betweenBlockRests > WatchLimits.SEGMENTS) {
+            return fail("over_limit", "Too many Tabata segments (max ${WatchLimits.SEGMENTS}); reduce rounds or split the workout")
+        }
         lines += "Tabata ${DisplayText.clock(f.workSec)}/${DisplayText.clock(f.restSec)} x${f.rounds}"
         if (f.restBetweenBlocksSec > 0) lines += "Rest ${DisplayText.clock(f.restBetweenBlocksSec)} between"
         val mv = blocks.map { b ->
-            val item = (b as? Item) ?: BodyTree.items(listOf(b)).first()
+            val item = WorkoutValidator.tabataMovement(b)
+                ?: return fail("invalid_block", "A Tabata block must contain exactly one movement", b.id)
             addItemLines(item, null)
             mvLine(item) ?: return null
         }
@@ -282,10 +292,14 @@ private class PartCompiler(
         lines += if (f.restSec > 0) "$rounds x ${DisplayText.clock(work)} on / ${DisplayText.clock(f.restSec)} off"
         else "$rounds x ${DisplayText.clock(work)}"
         val program = expander.program(part.body)
-        program.buyIn.forEach { addItemLines(it, "then ${innerLabel(f)} rest of interval:") }
-        if (program.buyIn.isEmpty() && f.inner != com.wodcapture.domain.model.InnerMode.NONE) lines += "${innerLabel(f)} each interval:"
+        program.before.forEach { n ->
+            if (n is Item) addItemLines(n, "then ${innerLabel(f)} rest of interval:") else nodeLines(listOf(n))
+        }
+        if (program.before.none { it is Item } && f.inner != com.wodcapture.domain.model.InnerMode.NONE) lines += "${innerLabel(f)} each interval:"
         program.rounds.firstOrNull()?.steps?.forEach { s -> stepLine(s) }
-        program.cashOut.forEach { addItemLines(it, null, prefix = "Cash-out: ") }
+        program.after.forEach { n ->
+            if (n is Item) addItemLines(n, null, prefix = "Cash-out: ") else nodeLines(listOf(n))
+        }
         val mv = programItems(program).map { mvLine(it) ?: return null }
         val seg = mutableListOf<WatchSegment>()
         repeat(rounds) { r ->
@@ -333,7 +347,7 @@ private class PartCompiler(
             w = WatchLoad(v = null, u = MassMath.unitLabel(unit), c = item.count),
             ty = "top",
         )
-        return part(mode = "build_to_max", sets = listOf(set), att = f.attemptLimit ?: DEFAULT_ATTEMPTS)
+        return part(mode = "build_to_max", sets = listOf(set), att = f.attemptLimit ?: DEFAULT_ATTEMPTS, win = f.windowSec)
     }
 
     private fun watchSet(item: Item, set: StrengthSet, isLast: Boolean): WatchSet? {
@@ -458,6 +472,7 @@ private class PartCompiler(
 
     /** Natural countdown of a format, used as the default fallback countdown. */
     private fun formatDuration(f: Format): Int? = when (f) {
+        is ForTime -> f.capSec
         is Amrap -> f.durationSec
         is Emom -> if (f.intervalSec != null && f.intervalCount != null) f.intervalSec * f.intervalCount else null
         is Intervals -> f.rounds?.let { r -> f.workSec?.let { w -> r * w + (r - 1) * f.restSec } }
@@ -488,21 +503,25 @@ private class PartCompiler(
     }
 
     private fun bodyLines(program: RoundProgram) {
-        program.buyIn.forEach { addItemLines(it, null, prefix = if (it.role == ItemRole.BUY_IN) "Buy-in: " else "") }
+        nodeLines(program.before, labelOffClockRest = true)
         val group = program.group
         if (group == null) {
             nodeLines(part.body.filter { !(it is Item && it.role != ItemRole.MAIN) })
         } else {
             nodeLines(group.children)
         }
-        program.cashOut.forEach { addItemLines(it, null, prefix = if (it.role == ItemRole.CASH_OUT) "Cash-out: " else "") }
+        nodeLines(program.after, labelOffClockRest = true)
     }
 
-    private fun nodeLines(nodes: List<BodyNode>) {
+    private fun nodeLines(nodes: List<BodyNode>, labelOffClockRest: Boolean = false) {
         nodes.forEach { n ->
             when (n) {
-                is Item -> addItemLines(n, null)
-                is Rest -> stepLine(Step.Pause(n))
+                is Item -> addItemLines(n, null, prefix = when (n.role) {
+                    ItemRole.BUY_IN -> "Buy-in: "
+                    ItemRole.CASH_OUT -> "Cash-out: "
+                    ItemRole.MAIN -> ""
+                })
+                is Rest -> stepLine(Step.Pause(n), labelOffClockRest)
                 is Group -> {
                     val r = expander.roundCount(n)
                     if (r > 1 || n.repScheme.isNotEmpty()) addWrapped(n.label ?: "$r rounds of:")
@@ -512,11 +531,15 @@ private class PartCompiler(
         }
     }
 
-    private fun stepLine(s: Step) {
+    private fun stepLine(s: Step, labelOffClockRest: Boolean = false) {
         when (s) {
             is Step.Work -> addItemLines(s.item, null)
             is Step.Pause -> {
-                val clock = if (s.rest.inClock) " (clock runs)" else ""
+                val clock = when {
+                    s.rest.inClock -> " (clock runs)"
+                    labelOffClockRest -> " (pause clock)"
+                    else -> ""
+                }
                 val between = if (s.rest.betweenOnly) " between" else ""
                 addWrapped("Rest ${DisplayText.clock(s.rest.sec)}$between$clock")
             }
@@ -605,13 +628,13 @@ private class PartCompiler(
 
     private fun programItems(program: RoundProgram): List<Item> {
         val inGroup = program.group?.let { BodyTree.items(listOf(it)) } ?: BodyTree.items(part.body).filter { it.role == ItemRole.MAIN }
-        return (program.buyIn + inGroup + program.cashOut).distinctBy { it.id }
+        return (program.before.filterIsInstance<Item>() + inGroup + program.after.filterIsInstance<Item>()).distinctBy { it.id }
     }
 
     /** Per-round rep totals when every main item has a rep-based counting rule (REQ-DM24). */
     private fun repTotals(program: RoundProgram, amrap: Boolean): List<Int>? {
         if (part.scoring.manual) return null
-        if (program.buyIn.isNotEmpty() || program.cashOut.isNotEmpty()) return null
+        if (program.before.isNotEmpty() || program.after.isNotEmpty()) return null
         val totals = program.rounds.map { it.repTotal ?: return null }
         return if (amrap && program.group == null && program.rounds.size == 1) totals else totals
     }
@@ -644,6 +667,7 @@ private class PartCompiler(
         rnd: Int? = null,
         sets: List<WatchSet>? = null,
         att: Int? = null,
+        win: Int? = null,
         cap: String? = null,
         ld: List<WatchLoadItem>? = null,
         nameFallback: String? = null,
@@ -675,6 +699,7 @@ private class PartCompiler(
             rnd = rnd,
             sets = sets,
             att = att,
+            win = win,
             sc = score,
             ld = ld,
             ra = part.restAfterSec?.takeIf { it > 0 },
@@ -760,8 +785,6 @@ private class PartCompiler(
     }
 
     companion object {
-        /** Rounds compiled for a progressive AMRAP's per-round rep totals (protocol §4.1 `rr`). */
-        const val PROGRESSIVE_ROUNDS = 30
         const val DEFAULT_ATTEMPTS = 10
     }
 }

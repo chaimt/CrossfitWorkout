@@ -33,6 +33,73 @@ function testPlanPutAckAndRetry(logger as Test.Logger) as Boolean {
 }
 
 (:test)
+class QuietPhoneLink extends PhoneLink {
+    function initialize(kv as Kv) { PhoneLink.initialize(kv); }
+    function _flush() as Void {}
+    function pump() as Void {}
+}
+
+(:test)
+function testIncomingPlanIsSizedAndCommittedOnSeparateTicks(logger as Test.Logger) as Boolean {
+    var kv = new MemKv();
+    var link = new QuietPhoneLink(kv);
+    var msg = Fx.planPut();
+    var plan = msg["p"] as Dictionary;
+    // Replay the reported mix of a capped warm-up, unresolved strength
+    // sets and an AMRAP, without depending on the athlete's identifiers.
+    var warmup = Fx.metcon("manual", [Fx.seg("open", 600, 0)]);
+    warmup["fb"] = true;
+    warmup["sc"] = {"ty" => "none", "rv" => 1, "man" => true};
+    var strength = Fx.strengthPart();
+    var sets = strength["sets"] as Array;
+    for (var i = 0; i < sets.size(); i++) {
+        (sets[i] as Dictionary).put("w", {"u" => "kg", "c" => 1});
+    }
+    var amrap = Fx.metcon("amrap", [Fx.seg("work", 840, 0)]);
+    amrap["id"] = "30000000-0000-4000-8000-0000000000ab";
+    plan["p"] = [warmup, strength, amrap];
+    var id = msg["oid"] as String;
+    var del = {"v" => 1, "t" => "plan.del", "id" => "delete", "ts" => 2,
+        "g" => 1, "oid" => id, "rev" => 3};
+    link.enqueueIncoming(msg);
+    link.enqueueIncoming(del);
+    Test.assertEqual(0, kv.writes);
+    link.onTimer(); // Only measure the queued plan.
+    Test.assertEqual(0, kv.writes);
+    link.onTimer(); // Validate and commit before the second message.
+    Test.assertEqual(2, U.num(Inbox.plan(kv, id), "rev"));
+    Test.assertEqual(WireSize.size(plan), (Inbox.index(kv)[0] as Array)[IX_BYTES]);
+    link.onTimer();
+    Test.assert(Inbox.plan(kv, id) == null);
+    Test.assertEqual(3, (Inbox.tombstones(kv)[0] as Array)[1]);
+    return true;
+}
+
+(:test)
+function testPlanBudgetCountsEnvelopeAndStoresExactPayloadSize(logger as Test.Logger) as Boolean {
+    var kv = new MemKv();
+    var msg = Fx.planPut();
+    var plan = msg["p"] as Dictionary;
+    var payloadBytes = WireSize.size(plan);
+    Test.assertEqual(payloadBytes, Proto.planMessageBytes(msg));
+    msg["extra"] = "";
+    var padding = WireSize.MAX_MESSAGE - WireSize.size(msg);
+    var filled = "x";
+    while (filled.length() < padding + 1) {
+        filled += filled;
+    }
+    msg["extra"] = filled.substring(0, padding + 1);
+    var rejected = Fx.ackOf(Proto.handle(kv, msg, 1, 100000));
+    Fx.eqs("size", U.str(U.dict(rejected, "p"), "rs") as String);
+    Test.assertEqual(0, kv.writes);
+    msg["extra"] = filled.substring(0, padding);
+    var accepted = Fx.ackOf(Proto.handle(kv, msg, 2, 100000));
+    Fx.eqs("ok", U.str(U.dict(accepted, "p"), "st") as String);
+    Test.assertEqual(payloadBytes, (Inbox.index(kv)[0] as Array)[IX_BYTES]);
+    return true;
+}
+
+(:test)
 function testUnknownVersionAndGenerationRules(logger as Test.Logger) as Boolean {
     var kv = new MemKv();
     var msg = Fx.planPut();

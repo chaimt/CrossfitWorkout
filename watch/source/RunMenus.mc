@@ -93,7 +93,7 @@ class PauseDelegate extends WatchUi.Menu2InputDelegate {
         } else if (id == :undo) {
             _s.undoLap();
             var m = _s.metcon;
-            item.setSubLabel(m == null ? "" : Fmt.rounds(m.rounds));
+            item.setSubLabel(_s.frozen ? _s.message : (m == null ? "" : Fmt.rounds(m.rounds)));
             WatchUi.requestUpdate();
         } else if (id == :track) {
             _s.toggleTracking();
@@ -107,8 +107,11 @@ class PauseDelegate extends WatchUi.Menu2InputDelegate {
             var sr = _s.strength as StrengthRun;
             var row = sr.lastLog() as Array;
             var next = StrengthRun.nextStatus(row[SR_STATUS] as String);
-            _s.editLastSet(row[SR_REPS] as Number, (row[SR_LOAD] as Number or Float).toFloat(), next);
-            item.setSubLabel(next);
+            if (_s.editLastSet(row[SR_REPS] as Number, (row[SR_LOAD] as Number or Float).toFloat(), next)) {
+                item.setSubLabel(next);
+            } else if (_s.frozen) {
+                item.setSubLabel(_s.message);
+            }
             WatchUi.requestUpdate();
         } else if (id == :partial) {
             WatchUi.popView(WatchUi.SLIDE_IMMEDIATE);
@@ -117,7 +120,8 @@ class PauseDelegate extends WatchUi.Menu2InputDelegate {
             _s.undoSet();
             WatchUi.popView(WatchUi.SLIDE_DOWN);
         } else if (id == :extra) {
-            item.setSubLabel(_s.extraSet() ? "Added" : "Limit 30 reached");
+            var added = _s.extraSet();
+            item.setSubLabel(added ? "Added" : (_s.frozen ? _s.message : "Limit 30 reached"));
             WatchUi.requestUpdate();
         } else if (id == :skip) {
             WatchUi.popView(WatchUi.SLIDE_IMMEDIATE);

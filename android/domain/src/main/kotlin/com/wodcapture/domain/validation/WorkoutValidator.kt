@@ -96,7 +96,7 @@ object WorkoutValidator {
         }
         validateNodes(p, p.body, ::b, ::warn)
         validateOverrides(p, ::b)
-        validateExpansion(p, ::b)
+        if (out.none { it.severity == Severity.BLOCKING }) validateExpansion(p, ::b)
         validateScoring(p, ::b)
         if (requiresFallback(p) != null && p.fallback?.accepted != true) {
             b("fallback_required", "${requiresFallback(p)}: accept the manual-timer fallback or edit the part", path = "fallback")
@@ -110,6 +110,8 @@ object WorkoutValidator {
         return when {
             p.hints?.partner != null -> "Partner/team workout"
             p.format is ForTime && (p.format as ForTime).eachRoundForTime -> "Each round for time"
+            (p.format is ForTime || p.format is Amrap) && RepSchemeExpander().hasSurroundingRest(p.body) ->
+                "Prescribed rest before or after the round group"
             p.format is DeathBy -> "Death By (v1)"
             p.format is NotForTime -> "Not for time (v1)"
             p.format is CustomSegments -> "Custom segments"
@@ -141,8 +143,12 @@ object WorkoutValidator {
                 positive(f.intervalSec, "intervalSec", "EMOM interval")
                 positive(f.intervalCount, "intervalCount", "EMOM interval count")
                 f.stations.forEach { s ->
-                    if (s.nodeId != null && BodyTree.find(p.body, s.nodeId) == null) {
-                        b("dangling_reference", "EMOM station references missing node ${s.nodeId}", s.nodeId, "format.stations")
+                    if (s.nodeId != null) {
+                        when (BodyTree.find(p.body, s.nodeId)) {
+                            null -> b("dangling_reference", "EMOM station references missing node ${s.nodeId}", s.nodeId, "format.stations")
+                            is Item -> Unit
+                            else -> b("invalid_station", "An EMOM station must reference a movement or be a rest station", s.nodeId, "format.stations")
+                        }
                     }
                     val iv = f.intervalSec
                     if (s.workSec != null && (s.workSec <= 0 || (iv != null && s.workSec > iv))) {
@@ -153,9 +159,16 @@ object WorkoutValidator {
             is Tabata -> {
                 positive(f.workSec, "workSec", "Tabata work")
                 positive(f.rounds, "rounds", "Tabata rounds")
+                if (f.rounds > MAX_EXPANDED_ROUNDS) b("over_limit", "More than $MAX_EXPANDED_ROUNDS Tabata rounds per block", null, "format.rounds")
                 if (f.restSec < 0) b("nonpositive_duration", "Tabata rest cannot be negative", null, "format.restSec")
-                f.blocks.filter { BodyTree.find(p.body, it) == null }.forEach {
-                    b("dangling_reference", "Tabata block references missing node $it", it, "format.blocks")
+                val blocks = if (f.blocks.isEmpty()) p.body.filterNot { it is Rest } else f.blocks.mapNotNull { id ->
+                    BodyTree.find(p.body, id) ?: run {
+                        b("dangling_reference", "Tabata block references missing node $id", id, "format.blocks")
+                        null
+                    }
+                }
+                blocks.filter { tabataMovement(it) == null }.forEach {
+                    b("invalid_block", "A Tabata block must contain exactly one movement", it.id, "format.blocks")
                 }
             }
             is Intervals -> {
@@ -177,10 +190,19 @@ object WorkoutValidator {
             is BuildToMax -> {
                 if (f.repsPerSet <= 0) b("invalid_bounds", "Reps per attempt must be positive", null, "format.repsPerSet")
                 f.attemptLimit?.let { if (it !in 1..30) b("invalid_bounds", "Attempt limit must be 1–30", null, "format.attemptLimit") }
-                f.windowSec?.let { positive(it, "windowSec", "Build window") }
+                f.windowSec?.let {
+                    positive(it, "windowSec", "Build window")
+                    if (it > UNUSUAL_CAP_SEC) b("invalid_bounds", "Build window cannot exceed 2 hours", null, "format.windowSec")
+                }
             }
             NotForTime, is CustomSegments -> Unit
         }
+    }
+
+    internal fun tabataMovement(node: BodyNode): Item? = when (node) {
+        is Item -> node
+        is Group -> (node.children.singleOrNull() as? Item)?.takeIf { node.repeat == 1 && node.repScheme.isEmpty() }
+        is Rest -> null
     }
 
     private fun validateNodes(
@@ -283,8 +305,10 @@ object WorkoutValidator {
     }
 
     private fun validateExpansion(p: Part, b: (String, String, String?, String?) -> Boolean) {
-        val prog = runCatching { RepSchemeExpander().program(p.body) }.getOrNull() ?: return
-        if (prog.rounds.size > MAX_EXPANDED_ROUNDS) b("over_limit", "More than $MAX_EXPANDED_ROUNDS rounds", null, "body")
+        val progressiveRounds = if (p.format is Amrap && p.fallback?.accepted != true) RepSchemeExpander.PROGRESSIVE_ROUNDS else 1
+        if (RepSchemeExpander().exceedsStepLimit(p.body, progressiveRounds)) {
+            b("over_limit", "More than ${RepSchemeExpander.MAX_EXPANDED_STEPS} expanded steps; reduce repeats or split the workout", null, "body")
+        }
         val f = p.format
         if (f is Emom && (f.intervalCount ?: 0) > MAX_EXPANDED_ROUNDS) b("over_limit", "More than $MAX_EXPANDED_ROUNDS intervals", null, "format")
         if (f is Intervals && (f.rounds ?: 0) > MAX_EXPANDED_ROUNDS) b("over_limit", "More than $MAX_EXPANDED_ROUNDS intervals", null, "format")

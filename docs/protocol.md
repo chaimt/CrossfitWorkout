@@ -33,6 +33,9 @@ for all object IDs (`10000000-0000-4000-8000-000000000001` style, lower-case).
   safety margin for SDK encoding overhead until REQ-TS07 measures the real factor). The
   watch rejects a received plan whose estimated size (same JSON-length rule, see
   `watch/source/WireSize.mc`) exceeds 4096 with `plan.ack{st:"error", rs:"size"}`.
+  The watch measures the payload once and reuses the byte count for inbox
+  admission. It queues phone messages in the SDK callback and sizes and commits
+  plans on separate timer ticks (REQ-SY05/SY06).
 
 ## 2. Envelope
 
@@ -136,7 +139,7 @@ orchestration, not an additional wire message; see [design.md](design.md) for da
 | `mode` | String | `for_time` · `amrap` · `emom` · `tabata` · `intervals` · `max_effort` · `strength_sets` · `build_to_max` · `manual` |
 | `fb` | Boolean | `true` = reviewed fallback (REQ-DM18). The watch shows `"Manual timer: no automatic movement/interrupt/rest cues"` and uses `seg` as a plain clock plus `sc` manual entry. `mode` is then `manual`. |
 | `ln` | Array<String> | ≤ 12 display lines, each ≤ 28 chars (movement list, cap, notes) |
-| `seg` | Array<Segment> | timer program (§4.2). Omitted for `strength_sets` / `build_to_max` (they use `sets`). A build-to-max window countdown is v1; MVP sends no `seg` for it. |
+| `seg` | Array<Segment> | timer program (§4.2). Omitted for `strength_sets` / `build_to_max` (they use `sets`). |
 | `trk` | String | metcon LAP meaning: `"round"` (LAP = +1 round) or `"mv"` (LAP = next movement). |
 | `mv` | Array<String> | ordered movement display lines used by movement mode and the "current movement" line, each ≤ 28 chars |
 | `rr` | Array<Integer> | reps per round for display/scoring, one entry per round of a fixed program (`[42,30,18]` for Fran) — or per round of a progressive AMRAP for as many rounds as were compiled. Omit when rounds have no rep-based counting rule. Rounds beyond the list have **no** rule unless `rrc` is set. |
@@ -145,6 +148,7 @@ orchestration, not an additional wire message; see [design.md](design.md) for da
 | `rnd` | Integer | planned number of rounds (for_time / intervals); omitted when open |
 | `sets` | Array<Set> | strength / build-to-max sets (§4.3) |
 | `att` | Integer | build_to_max: admitted attempt limit (≤ 30) |
+| `win` | Integer | optional build_to_max countdown in seconds (1–7200). The watch closes the exercise at the deadline and lets the athlete confirm or cancel a set whose entry began before it. |
 | `sc` | Score | score rule (§4.4) |
 | `ld` | Array<LoadItem> | loaded metcon items whose actual load is entered on the result screen (REQ-WE06): `{ "id": nodeId, "nm": "Thruster", "v": 43, "u": "kg", "c": 1 }` (`v` omitted when unresolved) |
 | `ra` | Integer | prescribed rest after this part, seconds (counts as active time, REQ-WR08) |
@@ -170,11 +174,14 @@ Mode mapping the phone compiles:
 
 * **for_time** → one `open` segment with optional `cap`. Rounds from `rr`/`rnd`.
   Multi-block "all for time" with in-clock rest (Open 24.3) still compiles to one `open`
-  segment; the rest is shown in `ln`. Each-round-for-time (H5) compiles in MVP as a
+  segment; the rest is shown in `ln`. A rest before or after a single repeated
+  group, or each-round-for-time (H5), compiles in MVP as a
   reviewed fallback (`fb:true`, `mode:"manual"`, one `open` segment, manual score text).
 * **amrap** → one `work` segment of the duration.
-* **emom** → `intervalCount` × `work` segments of `intervalSec`, `s` = station index,
-  `lb` = `"MIN n"`; a station with `workSec` < interval becomes `work(workSec)` + `rest(remaining, ic:true)`.
+* **emom** → `intervalCount` intervals of `intervalSec`, `s` = station index and
+  `lb` = `"MIN n"` for work. Station references name movements. An empty
+  reference gives a full rest interval. A movement with `workSec` < interval
+  becomes `work(workSec)` + `rest(remaining, ic:true)`.
 * **tabata** → per block: `rounds` × (`work(workSec)`, `rest(restSec)`), no rest after the
   very last work; `restBetweenBlocksSec` rests between blocks.
 * **intervals** → the explicit work/rest list; final rest omitted unless prescribed.
