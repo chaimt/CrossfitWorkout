@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
  * right away ("Save & log result" in Review, REQ-AC09).
  */
 @Composable
-fun ResultsScreen(vm: AppViewModel, back: () -> Unit, logFor: String? = null) {
+fun ResultsScreen(vm: AppViewModel, back: () -> Unit, viewRuns: (String) -> Unit, logFor: String? = null) {
     val results by vm.results.collectAsState()
     val library by vm.library.collectAsState()
     var logging by remember { mutableStateOf(logFor != null) }
@@ -76,7 +76,10 @@ fun ResultsScreen(vm: AppViewModel, back: () -> Unit, logFor: String? = null) {
                     Column(Modifier.padding(12.dp)) {
                         PartResultDetails(r, title)
                         if (r.source == ResultSource.WATCH) Text("As recorded on the watch", style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { vm.deleteResult(r.id) }) { Text("Delete") }
+                        FlowRow {
+                            TextButton(onClick = { viewRuns(r.workoutId) }) { Text("View runs") }
+                            TextButton(onClick = { vm.deleteResult(r.id) }) { Text("Delete") }
+                        }
                     }
                 }
             }

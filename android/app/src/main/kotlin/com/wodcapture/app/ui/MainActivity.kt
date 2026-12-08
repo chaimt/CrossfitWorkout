@@ -126,7 +126,11 @@ fun AppRoot(vm: AppViewModel) {
                 Routes.RESULTS_ROUTE,
                 arguments = listOf(navArgument("log") { type = NavType.StringType; nullable = true; defaultValue = null }),
             ) { entry ->
-                ResultsScreen(vm, back = { nav.popBackStack() }, logFor = entry.arguments?.getString("log"))
+                ResultsScreen(
+                    vm, back = { nav.popBackStack() },
+                    viewRuns = { id -> nav.navigate(Routes.workoutResults(id)) },
+                    logFor = entry.arguments?.getString("log"),
+                )
             }
             composable(Routes.TOP_LIFTS) { TopLiftsScreen(vm, back = { nav.popBackStack() }, open = { nav.navigate(Routes.review(it)) }) }
             composable(Routes.DEVICE) { DeviceScreen(vm, back = { nav.popBackStack() }) }

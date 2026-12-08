@@ -2,17 +2,22 @@ package com.wodcapture.app.ui
 
 import android.app.Application
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import com.wodcapture.app.container
 import com.wodcapture.app.data.AppSettings
+import com.wodcapture.app.data.LinkedSession
 import com.wodcapture.app.data.ParseJobEntity
 import com.wodcapture.app.data.PlanEntity
+import com.wodcapture.app.data.ResultEntity
 import com.wodcapture.app.data.WorkoutEntity
 import com.wodcapture.app.image.ImagePreprocessor
 import com.wodcapture.app.update.UpdateController
 import com.wodcapture.app.work.ParseWorker
 import com.wodcapture.domain.DomainJson
+import com.wodcapture.domain.export.SessionMarkdown
 import com.wodcapture.domain.manual.ManualBuild
 import com.wodcapture.domain.manual.ManualForms
 import com.wodcapture.domain.manual.ManualWorkoutBuilder
@@ -44,12 +49,14 @@ import com.wodcapture.domain.scoring.TopLift
 import com.wodcapture.domain.scoring.TopLifts
 import com.wodcapture.domain.validation.ValidationReport
 import com.wodcapture.domain.validation.WorkoutValidator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -73,6 +80,13 @@ data class ReviewState(
 /** A library entry's status with its decoded workout (decoded once, shared by readers). */
 private data class DecodedWorkout(val status: String, val workout: Workout)
 
+private fun ResultEntity.decode(): WorkoutResult? =
+    runCatching { DomainJson.lenient.decodeFromString(WorkoutResult.serializer(), resultJson) }.getOrNull()
+
+private fun LinkedSession.decode(): WatchSession? =
+    runCatching { DomainJson.lenient.decodeFromString(Session.serializer(), sessionJson) }.getOrNull()
+        ?.let { WatchSession(workoutId, it) }
+
 /** Single app ViewModel; screens are thin (REQ-AP02: UI → domain → data). */
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val c = app.container
@@ -82,7 +96,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val library: StateFlow<List<WorkoutEntity>> = c.workouts.library().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val settings: StateFlow<AppSettings> = c.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     val results: StateFlow<List<WorkoutResult>> = dao.observeResults()
-        .map { l -> l.mapNotNull { runCatching { DomainJson.lenient.decodeFromString(WorkoutResult.serializer(), it.resultJson) }.getOrNull() } }
+        .map { it.mapNotNull(ResultEntity::decode) }
         // Room emits on every results write; decoding them all must not run on the main thread.
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -111,11 +125,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     internal val watchDeliveries = outbox.map(::workoutsOnWatch)
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
     internal val runs = combine(results, dao.observeSessions().distinctUntilChanged()) { partResults, storedSessions ->
-        val sessions = storedSessions.mapNotNull { row ->
-            runCatching { DomainJson.lenient.decodeFromString(Session.serializer(), row.sessionJson) }.getOrNull()
-                ?.let { WatchSession(row.workoutId, it) }
-        }
-        workoutRuns(partResults, sessions)
+        workoutRuns(partResults, storedSessions.mapNotNull(LinkedSession::decode))
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
     val devices = c.ciq.devices
     val sdkState = c.ciq.state
@@ -398,6 +408,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveManualResult(r: WorkoutResult) = viewModelScope.launch(Dispatchers.IO) { c.workouts.saveManualResult(r); message.value = "Result saved" }
     fun deleteResult(id: String) = viewModelScope.launch(Dispatchers.IO) { c.workouts.deleteResult(id) }
+
+    /** Read the selected run from storage so a picker result also works after Activity recreation. */
+    fun exportRunMarkdown(workoutId: String, sessionId: String, destination: Uri) = viewModelScope.launch(Dispatchers.IO) {
+        val resolver = getApplication<Application>().contentResolver
+        try {
+            val run = c.db.withTransaction {
+                val results = dao.sessionResults(workoutId, sessionId).mapNotNull(ResultEntity::decode)
+                val summary = dao.linkedSession(sessionId)?.decode()
+                workoutRuns(results, listOfNotNull(summary))[workoutId]?.singleOrNull()
+            }
+            checkNotNull(run)
+            val revisions = observeWorkoutRevisions(workoutId).first()
+            val recordedWorkout = revisions[run.results.firstOrNull()?.workoutRevision]
+            val workout = recordedWorkout ?: revisions.maxByOrNull { it.key }?.value
+            val markdown = SessionMarkdown.export(
+                workout?.title.orEmpty(), workout?.date, workoutId, sessionId,
+                run.results, recordedWorkout, summary = run.summary,
+            )
+            val stream = checkNotNull(resolver.openOutputStream(destination))
+            stream.bufferedWriter(Charsets.UTF_8).use { it.write(markdown) }
+            message.value = "Markdown file saved"
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The picker already created the destination. Remove the partial file if the provider supports it.
+            runCatching { DocumentsContract.deleteDocument(resolver, destination) }
+            message.value = "Couldn’t save the Markdown file"
+        }
+    }
 
     fun updateSettings(f: (AppSettings) -> AppSettings) = viewModelScope.launch { c.settings.update(f) }
 

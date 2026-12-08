@@ -2,6 +2,7 @@ package com.wodcapture.domain.export
 
 import com.wodcapture.domain.load.MassMath
 import com.wodcapture.domain.model.BodyNode
+import com.wodcapture.domain.model.BodyTree
 import com.wodcapture.domain.model.DistanceUnit
 import com.wodcapture.domain.model.ForTime
 import com.wodcapture.domain.model.Format
@@ -9,27 +10,28 @@ import com.wodcapture.domain.model.Group
 import com.wodcapture.domain.model.GroupKind
 import com.wodcapture.domain.model.Item
 import com.wodcapture.domain.model.Length
+import com.wodcapture.domain.model.Mass
 import com.wodcapture.domain.model.MassUnit
 import com.wodcapture.domain.model.Measure
 import com.wodcapture.domain.model.MeasureKind
+import com.wodcapture.domain.model.Part
 import com.wodcapture.domain.model.Rest
 import com.wodcapture.domain.model.Score
+import com.wodcapture.domain.model.Session
+import com.wodcapture.domain.model.SessionEntry
 import com.wodcapture.domain.model.Side
 import com.wodcapture.domain.model.Workout
 import com.wodcapture.domain.model.WorkoutResult
 import com.wodcapture.domain.plan.DisplayText
 import com.wodcapture.domain.review.LoadText
+import kotlinx.serialization.json.JsonPrimitive
 import java.time.Instant
 import java.time.ZoneId
 
-/**
- * One finished run as Markdown for notes apps (Obsidian, etc.).
- * Pure so it is unit-tested; the phone shares the text through the system share sheet
- * (REQ-AL06, owner request 2026-12-01).
- */
+/** One recorded run as a Markdown document (REQ-AL08). */
 object SessionMarkdown {
 
-    /** Renders every part result of one session (already grouped by sessionId) as Markdown. */
+    /** Renders the recorded part outcomes and any available results of one session. */
     fun export(
         workoutTitle: String,
         workoutDate: String?,
@@ -38,46 +40,62 @@ object SessionMarkdown {
         results: List<WorkoutResult>,
         workout: Workout? = null,
         zone: ZoneId = ZoneId.systemDefault(),
+        summary: Session? = null,
     ): String {
         val ordered = results.sortedBy { it.startedAt }
         val title = workoutTitle.ifBlank { "Workout" }
-        val date = sessionDate(ordered, workoutDate, zone)
+        val startedAt = summary?.startedAt ?: ordered.firstOrNull()?.startedAt
+        val date = startedAt?.let { localDate(it, zone) } ?: workoutDate ?: "undated"
+        val entries = summary?.entries.orEmpty()
+        val resultsById = ordered.associateBy { it.id }
+        val listedIds = entries.mapNotNull { it.resultId }.toSet()
+        val outcomes = entries + ordered.filterNot { it.id in listedIds }.map { SessionEntry(it.partId, it.id, it.status) }
+        val partsById = workout?.parts.orEmpty().associateBy { it.id }
         val sb = StringBuilder()
         sb.appendLine("---")
-        sb.appendLine("title: \"${yaml(title)}\"")
+        sb.appendLine("title: ${JsonPrimitive(title)}")
         sb.appendLine("date: $date")
-        sb.appendLine("workout: \"${yaml(title)}\"")
+        sb.appendLine("workout: ${JsonPrimitive(title)}")
         sb.appendLine("workout_id: $workoutId")
         sb.appendLine("session_id: $sessionId")
         sb.appendLine("tags: [wod, crossfit]")
-        val sources = ordered.map { it.source.name.lowercase() }.distinct().joinToString(", ")
+        val sources = (listOfNotNull("watch".takeIf { summary != null }) + ordered.map { it.source.name.lowercase() })
+            .distinct().joinToString(", ")
         if (sources.isNotBlank()) sb.appendLine("source: $sources")
         sb.appendLine("---")
         sb.appendLine()
-        sb.appendLine("# $title — $date")
+        sb.appendLine("# ${title.lineSequence().joinToString(" ")} — $date")
         sb.appendLine()
         sb.appendLine("- Session: `$sessionId` · Workout: `$workoutId`")
-        val first = ordered.minOfOrNull { it.startedAt }
-        if (first != null) sb.appendLine("- Started: ${dateTime(first, zone)}")
-        val byStatus = ordered.groupingBy { it.status.wire }.eachCount()
+        if (startedAt != null) sb.appendLine("- Started: ${dateTime(startedAt, zone)}")
+        val planRevision = summary?.planRevision ?: ordered.firstOrNull()?.planRevision
+        if (planRevision != null) sb.appendLine("- Plan revision: $planRevision")
+        val byStatus = outcomes.groupingBy { (resultsById[it.resultId]?.status ?: it.status).wire }.eachCount()
         if (byStatus.isNotEmpty()) {
-            sb.appendLine("- Parts: ${ordered.size} (" + byStatus.entries.joinToString(", ") { "${it.value} ${it.key}" } + ")")
+            sb.appendLine("- Parts: ${outcomes.size} (" + byStatus.entries.joinToString(", ") { "${it.value} ${it.key}" } + ")")
         }
-        val elapsed = ordered.mapNotNull { it.elapsedSec }.sum().takeIf { ordered.any { it.elapsedSec != null } }
+        val soleResult = ordered.singleOrNull()
+        val elapsed = summary?.elapsedSec ?: soleResult?.elapsedSec
         if (elapsed != null) sb.appendLine("- Elapsed: ${DisplayText.clock(elapsed)}")
-        val hr = ordered.mapNotNull { it.hrAvg }
-        if (hr.isNotEmpty()) {
-            val max = ordered.mapNotNull { it.hrMax }.maxOrNull()
-            sb.appendLine("- HR avg: ${hr.average().toInt()}" + (if (max != null) " · max $max" else ""))
-        }
-        val kcal = ordered.mapNotNull { it.calories }.sum().takeIf { ordered.any { it.calories != null } }
+        val hrAvg = summary?.hrAvg ?: soleResult?.hrAvg
+        val hrMax = summary?.hrMax ?: soleResult?.hrMax
+        val heartRate = listOfNotNull(hrAvg?.let { "HR avg: $it" }, hrMax?.let { "HR max: $it" })
+        if (heartRate.isNotEmpty()) sb.appendLine("- ${heartRate.joinToString(" · ")}")
+        val kcal = summary?.calories ?: soleResult?.calories
         if (kcal != null) sb.appendLine("- Calories: $kcal kcal")
-        ordered.forEachIndexed { i, r ->
+        outcomes.forEachIndexed { i, entry ->
+            val r = resultsById[entry.resultId]
+            val status = (r?.status ?: entry.status).wire
+            val part = partsById[entry.partId]
             sb.appendLine()
-            sb.appendLine("## ${i + 1}. ${partHeading(r, workout)}")
+            sb.appendLine("## ${i + 1}. ${partName(part)} ($status)")
             sb.appendLine()
-            sb.appendLine("- Status: ${r.status.wire}")
-            sb.appendLine("- Score: ${score(r)}")
+            sb.appendLine("- Status: $status")
+            if (r == null) {
+                if (entry.resultId != null) sb.appendLine("- Result details unavailable")
+                return@forEachIndexed
+            }
+            sb.appendLine("- Score: ${score(r)}${if (r.score?.manual == true) " (manual)" else ""}")
             if (r.level != null) sb.appendLine("- Level: ${r.level}")
             val meta = listOfNotNull(
                 r.elapsedSec?.let { "elapsed ${DisplayText.clock(it)}" },
@@ -91,10 +109,9 @@ object SessionMarkdown {
             if (meta.isNotEmpty()) sb.appendLine("- " + meta.joinToString(" · "))
             if (r.scorePendingType != null) sb.appendLine("- Score pending (${r.scorePendingType}): complete it in the app")
             if (r.notes != null) sb.appendLine("- Notes: ${r.notes}")
-            val prescription = prescription(r, workout)
-            if (prescription.isNotEmpty()) {
-                sb.appendLine("- Prescription: $prescription")
-                bodyLines(r, workout).forEach { sb.appendLine(it) }
+            if (part != null) {
+                sb.appendLine("- Prescription: ${prescription(part)}")
+                bodyLines(part).forEach { sb.appendLine(it) }
             }
             if (r.sets.isNotEmpty()) {
                 sb.appendLine()
@@ -103,7 +120,7 @@ object SessionMarkdown {
                 sb.appendLine("| # | Target | Actual | Load | Status | Time |")
                 sb.appendLine("|---|--------|--------|------|--------|------|")
                 r.sets.forEach { s ->
-                    val load = s.load?.let(MassMath::formatMass) ?: "--"
+                    val load = s.load?.let { observedLoad(it, s.implementCount) } ?: "--"
                     val time = s.atMs?.let { DisplayText.clock((it / 1000).toInt()) } ?: "--"
                     sb.appendLine("| ${s.index + 1} | ${s.targetReps ?: "--"} | ${s.actualReps ?: "--"} | ${cell(load)} | ${s.status.wire} | $time |")
                 }
@@ -120,9 +137,10 @@ object SessionMarkdown {
                 sb.appendLine()
                 sb.appendLine("### Loads")
                 sb.appendLine()
+                val movements = part?.let { BodyTree.items(it.body).associateBy(Item::id) }.orEmpty()
                 r.loads.forEach { l ->
-                    val count = if (l.implementCount > 1) " x${l.implementCount}" else ""
-                    sb.appendLine("- ${l.nodeId}: ${MassMath.formatMass(l.load)}$count")
+                    val item = movements[l.nodeId]
+                    sb.appendLine("- ${item?.displayName ?: item?.name ?: l.nodeId}: ${observedLoad(l.load, l.implementCount)}")
                 }
             }
             if (r.timerEdits.isNotEmpty()) {
@@ -136,42 +154,34 @@ object SessionMarkdown {
         return sb.toString()
     }
 
-    /** File name for the shared document: `2026-11-30-fran.md`. */
+    /** Suggested file name for the document: `2026-11-30-fran.md`. */
     fun fileName(workoutTitle: String, startedAtSec: Long, zone: ZoneId = ZoneId.systemDefault()): String {
-        val date = Instant.ofEpochSecond(startedAtSec).atZone(zone).toLocalDate().toString()
-        val slug = workoutTitle.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }.joinToString("-").ifBlank { "session" }
+        val date = localDate(startedAtSec, zone)
+        val slug = workoutTitle.lowercase().replace(Regex("[^a-z0-9]+"), "-").take(100).trim('-').ifBlank { "session" }
         return "$date-$slug.md"
     }
 
-    private fun sessionDate(results: List<WorkoutResult>, workoutDate: String?, zone: ZoneId): String {
-        val first = results.minOfOrNull { it.startedAt }
-        if (first != null) return Instant.ofEpochSecond(first).atZone(zone).toLocalDate().toString()
-        return workoutDate ?: "undated"
-    }
+    private fun localDate(sec: Long, zone: ZoneId): String =
+        Instant.ofEpochSecond(sec).atZone(zone).toLocalDate().toString()
 
     private fun dateTime(sec: Long, zone: ZoneId): String {
         val z = Instant.ofEpochSecond(sec).atZone(zone)
         return "${z.toLocalDate()} ${z.toLocalTime().toString().take(5)} (${zone.id})"
     }
 
-    private fun partHeading(r: WorkoutResult, workout: Workout?): String {
-        val part = workout?.parts?.firstOrNull { it.id == r.partId }
-        val label = part?.let { "${it.label} ${it.title.orEmpty()}".trim() }?.takeIf { it.isNotBlank() }
-        val name = label ?: "Part"
-        return "$name (${r.status.wire})"
-    }
+    private fun partName(part: Part?): String =
+        part?.let { "${it.label} ${it.title.orEmpty()}".lineSequence().joinToString(" ").trim() }
+            ?.takeIf { it.isNotBlank() } ?: "Part"
 
-    private fun prescription(r: WorkoutResult, workout: Workout?): String {
-        val part = workout?.parts?.firstOrNull { it.id == r.partId } ?: return ""
-        val items = com.wodcapture.domain.model.BodyTree.items(part.body)
+    private fun prescription(part: Part): String {
+        val items = BodyTree.items(part.body)
         val head = formatName(part.format)
         val names = items.take(3).joinToString(", ") { it.displayName ?: it.name } +
             if (items.size > 3) " +${items.size - 3}" else ""
         return if (names.isBlank()) head else "$head · $names"
     }
 
-    private fun bodyLines(r: WorkoutResult, workout: Workout?): List<String> {
-        val part = workout?.parts?.firstOrNull { it.id == r.partId } ?: return emptyList()
+    private fun bodyLines(part: Part): List<String> {
         val out = mutableListOf<String>()
         fun visit(nodes: List<BodyNode>, depth: Int) {
             nodes.forEach { n ->
@@ -276,5 +286,6 @@ object SessionMarkdown {
 
     private fun cell(s: String): String = s.replace('|', '/').replace('\n', ' ')
 
-    private fun yaml(s: String): String = s.replace('\\', '/').replace('"', '\'')
+    private fun observedLoad(load: Mass, count: Int): String =
+        (if (count > 1) "$count × " else "") + MassMath.formatMass(load)
 }

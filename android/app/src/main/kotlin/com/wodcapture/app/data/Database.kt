@@ -224,6 +224,8 @@ interface WodDao {
 
     @Upsert fun upsertResult(r: ResultEntity)
     @Query("SELECT * FROM results WHERE deleted = 0 ORDER BY startedAt DESC") fun observeResults(): Flow<List<ResultEntity>>
+    @Query("SELECT * FROM results WHERE workoutId = :workoutId AND sessionId = :sessionId AND deleted = 0 ORDER BY startedAt")
+    fun sessionResults(workoutId: String, sessionId: String): List<ResultEntity>
     @Query("SELECT * FROM results WHERE id = :id") fun result(id: String): ResultEntity?
 
     @Upsert fun upsertDedupe(d: DedupeEntity)
@@ -232,6 +234,8 @@ interface WodDao {
     @Upsert fun upsertSession(s: SessionEntity)
     @Query("SELECT plans.workoutId, sessions.sessionJson FROM sessions LEFT JOIN plans ON plans.planId = sessions.planId")
     fun observeSessions(): Flow<List<LinkedSession>>
+    @Query("SELECT plans.workoutId, sessions.sessionJson FROM sessions LEFT JOIN plans ON plans.planId = sessions.planId WHERE sessions.id = :id")
+    fun linkedSession(id: String): LinkedSession?
 
     @Upsert fun upsertCustomMovement(m: CustomMovementEntity)
     @Upsert fun upsertCustomMovements(m: List<CustomMovementEntity>)

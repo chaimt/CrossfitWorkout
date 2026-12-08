@@ -1,5 +1,8 @@
 package com.wodcapture.app.ui
 
+import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,9 +19,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.wodcapture.domain.export.SessionMarkdown
 import com.wodcapture.domain.load.MassMath
 import com.wodcapture.domain.model.BodyTree
 import com.wodcapture.domain.model.Mass
@@ -37,6 +42,13 @@ fun WorkoutResultsScreen(vm: AppViewModel, workoutId: String, back: () -> Unit) 
     val runs by vm.runs.collectAsState()
     val history = runs[workoutId].orEmpty()
     val workout = revisions.maxByOrNull { it.key }?.value
+    var exportingSessionId by rememberSaveable(workoutId) { mutableStateOf<String?>(null) }
+    val saveMarkdown = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        val sessionId = exportingSessionId
+        exportingSessionId = null
+        if (uri != null && sessionId != null) vm.exportRunMarkdown(workoutId, sessionId, uri)
+    }
+
     Column(Modifier.fillMaxSize()) {
         Bar("Results", back)
         LazyColumn(
@@ -47,14 +59,31 @@ fun WorkoutResultsScreen(vm: AppViewModel, workoutId: String, back: () -> Unit) 
             item { Text(workout?.title?.ifBlank { "Workout" } ?: "Workout", style = MaterialTheme.typography.titleLarge) }
             if (history.isEmpty()) item { EmptyState("No results yet", "Results appear here after a watch run syncs or a score is logged.") }
             items(history, key = { it.id }) { run ->
-                RunResults(run, revisions, onDelete = { vm.deleteResult(it) })
+                RunResults(run, revisions, onDelete = { vm.deleteResult(it) }, onExport = {
+                    if (exportingSessionId == null) {
+                        val title = revisions[run.results.firstOrNull()?.workoutRevision]?.title ?: workout?.title.orEmpty()
+                        val filename = SessionMarkdown.fileName(title, run.startedAt)
+                        exportingSessionId = run.id
+                        try {
+                            saveMarkdown.launch(filename)
+                        } catch (_: ActivityNotFoundException) {
+                            exportingSessionId = null
+                            vm.message.value = "No file picker available to save Markdown"
+                        }
+                    }
+                })
             }
         }
     }
 }
 
 @Composable
-private fun RunResults(run: WorkoutRun, revisions: Map<Int, Workout>, onDelete: (String) -> Unit) {
+private fun RunResults(
+    run: WorkoutRun,
+    revisions: Map<Int, Workout>,
+    onDelete: (String) -> Unit,
+    onExport: () -> Unit,
+) {
     val summary = run.summary
     val planRevision = summary?.planRevision ?: run.results.firstOrNull()?.planRevision
     val workout = revisions[run.results.firstOrNull()?.workoutRevision]
@@ -69,6 +98,7 @@ private fun RunResults(run: WorkoutRun, revisions: Map<Int, Workout>, onDelete: 
         if (summary != null) {
             ResultMetrics(null, summary.elapsedSec, summary.hrAvg, summary.hrMax, summary.calories)
         }
+        TextButton(onClick = onExport) { Text("Export Markdown") }
         entries.forEachIndexed { index, entry ->
             val result = resultsById[entry.resultId]
             val part = workout?.parts?.firstOrNull { it.id == entry.partId }
