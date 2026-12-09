@@ -13,8 +13,8 @@ android {
         applicationId = "com.wodcapture.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 33
-        versionName = "0.8.25"
+        versionCode = 34
+        versionName = "0.8.26"
     }
 
     buildTypes {

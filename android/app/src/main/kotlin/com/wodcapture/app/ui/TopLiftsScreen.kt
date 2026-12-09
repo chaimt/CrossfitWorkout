@@ -37,12 +37,15 @@ import java.time.LocalDate
  * a lift from the lift list with its weight — no workout, part or score.
  */
 @Composable
-fun TopLiftsScreen(vm: AppViewModel, back: () -> Unit, open: (String) -> Unit) {
+fun TopLiftsScreen(vm: AppViewModel, back: () -> Unit, open: (String) -> Unit, benchmarks: () -> Unit) {
     val lifts by vm.topLifts.collectAsState()
     var adding by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<TopLift?>(null) }
     Column(Modifier.fillMaxSize()) {
-        Bar("1RM", back) { TextButton(onClick = { adding = true }) { Text("Add manual") } }
+        Bar("1RM", back) {
+            TextButton(onClick = { adding = true }) { Text("Add manual") }
+            TextButton(onClick = benchmarks) { Text("Benchmarks") }
+        }
         if (lifts.isEmpty()) {
             Hint(
                 "No lifts yet. The weights of the strength sets in your saved workouts show up here, or add one with Add manual.",

@@ -824,6 +824,25 @@ class Session {
         return _acceptSet(t, before);
     }
 
+    //! Adjust prescribed strength rest while paused and checkpoint the new deadline.
+    function adjustStrengthRest(deltaSec as Number) as Boolean {
+        var sr = strength;
+        if (sr == null || frozen || clock.state != CS_PAUSED || !sr.resting()) { return false; }
+        var t = now();
+        var before = sr.snapshot();
+        if (sr.adjustRest(clock.partRunAt(t), deltaSec) == null) { return false; }
+        return _commitStrength(sr, t, before);
+    }
+
+    //! Skip the current strength rest from its pause menu.
+    function skipStrengthRest() as Boolean {
+        var sr = strength;
+        if (sr == null || frozen || clock.state != CS_PAUSED || !sr.resting()) { return false; }
+        var before = sr.snapshot();
+        sr.startNext();
+        return _commitStrength(sr, now(), before);
+    }
+
     //! Button time of a set awaiting entry (rest starts there, REQ-WS03).
     var pendingPressMs as Number = -1;
 

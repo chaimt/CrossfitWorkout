@@ -17,6 +17,7 @@ import com.wodcapture.app.image.ImagePreprocessor
 import com.wodcapture.app.update.UpdateController
 import com.wodcapture.app.work.ParseWorker
 import com.wodcapture.domain.DomainJson
+import com.wodcapture.domain.catalog.BenchmarkCatalog
 import com.wodcapture.domain.export.SessionMarkdown
 import com.wodcapture.domain.manual.ManualBuild
 import com.wodcapture.domain.manual.ManualForms
@@ -47,6 +48,8 @@ import com.wodcapture.domain.review.LoadSuggestion
 import com.wodcapture.domain.review.LoadSuggestions
 import com.wodcapture.domain.scoring.TopLift
 import com.wodcapture.domain.scoring.TopLifts
+import com.wodcapture.domain.scoring.BenchmarkAttempt
+import com.wodcapture.domain.scoring.BenchmarkHistory
 import com.wodcapture.domain.validation.ValidationReport
 import com.wodcapture.domain.validation.WorkoutValidator
 import kotlinx.coroutines.CancellationException
@@ -91,6 +94,7 @@ private fun LinkedSession.decode(): WatchSession? =
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val c = app.container
     private val dao = c.db.dao()
+    private val benchmarkDefinitions by lazy { BenchmarkCatalog.fromClasspath() }
     private fun nowSec() = System.currentTimeMillis() / 1000
 
     val library: StateFlow<List<WorkoutEntity>> = c.workouts.library().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -115,11 +119,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    private val benchmarkWorkouts = combine(dao.allWorkouts(), dao.allWorkoutRevisions()) { current, history ->
+        (current.filter { it.status == "saved" }.mapNotNull { row ->
+            runCatching { DomainJson.decodeWorkout(row.workoutJson) }.getOrNull()
+        } + history.mapNotNull { row ->
+            runCatching { DomainJson.decodeWorkout(row.workoutJson) }.getOrNull()
+        }).distinctBy { it.id to it.revision }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     /** Heaviest weight per lift across the saved workouts, their results and the manual rep maxes, in the display unit (REQ-AL07). */
     val topLifts: StateFlow<List<TopLift>> = combine(results, decodedLibrary, settings) { r, l, s ->
         // Drafts and unreviewed parses are not the owner's workouts yet (REQ-AE01).
         val workouts = l.filter { it.status == "saved" }.map { it.workout }
         TopLifts.compute(workouts, r, c.catalog, s.profile.displayUnit, repMaxes = s.profile.repMaxes)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val benchmarkAttempts: StateFlow<List<BenchmarkAttempt>> = combine(results, benchmarkWorkouts) { r, workouts ->
+        BenchmarkHistory.compute(
+            benchmarkDefinitions,
+            workouts,
+            r,
+        )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val outbox = c.outboxState
     internal val watchDeliveries = outbox.map(::workoutsOnWatch)

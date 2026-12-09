@@ -310,6 +310,16 @@ class StrengthRun {
         restStartMs = -1;
     }
 
+    //! Adjust the current rest by seconds while paused. Returns its new remaining ms.
+    function adjustRest(nowMs as Number, deltaSec as Number) as Number? {
+        if (!resting()) { return null; }
+        var elapsed = nowMs - restStartMs;
+        var remaining = restMs - elapsed + deltaSec * 1000;
+        remaining = U.clamp(remaining, 0, 3600000);
+        restMs = elapsed + remaining;
+        return remaining;
+    }
+
     //! Undo the last logged set: back to it, rest cleared (REQ-WS02).
     function undo() as Boolean {
         if (logs.size() == 0) {

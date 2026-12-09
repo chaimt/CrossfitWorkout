@@ -38,6 +38,11 @@ module RunMenus {
         }
         var sr = s.strength;
         if (sr != null) {
+            if (sr.resting()) {
+                menu.addItem(new WatchUi.MenuItem("Add 30 sec rest", null, :restMore, null));
+                menu.addItem(new WatchUi.MenuItem("Remove 30 sec rest", null, :restLess, null));
+                menu.addItem(new WatchUi.MenuItem("Skip rest", null, :restSkip, null));
+            }
             if (sr.currentSet() != null && !sr.isFinished() && !sr.buildToMax) {
                 var cs = sr.currentSet() as Dictionary;
                 if (!sr.resting() && !sr.needsEntry() && StrengthRun.targetReps(cs) > 0) {
@@ -116,6 +121,18 @@ class PauseDelegate extends WatchUi.Menu2InputDelegate {
         } else if (id == :partial) {
             WatchUi.popView(WatchUi.SLIDE_IMMEDIATE);
             PartialSet.start(_s);
+        } else if (id == :restMore || id == :restLess) {
+            var adjusted = _s.adjustStrengthRest(id == :restMore ? 30 : -30);
+            item.setSubLabel(adjusted ? "Updated" : (_s.frozen ? _s.message : "No rest to adjust"));
+            WatchUi.requestUpdate();
+        } else if (id == :restSkip) {
+            if (_s.skipStrengthRest()) {
+                _s.resume();
+                WatchUi.popView(WatchUi.SLIDE_DOWN);
+            } else {
+                item.setSubLabel(_s.frozen ? _s.message : "No rest to skip");
+                WatchUi.requestUpdate();
+            }
         } else if (id == :undoSet) {
             _s.undoSet();
             WatchUi.popView(WatchUi.SLIDE_DOWN);

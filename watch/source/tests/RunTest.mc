@@ -233,6 +233,26 @@ function testOnePressSetStartsRestAtPress(logger as Test.Logger) as Boolean {
 }
 
 (:test)
+function testStrengthRestCanBeAdjustedAndRestored(logger as Test.Logger) as Boolean {
+    var run = Fx.squats();
+    Test.assert(run.logAsPrescribed(30000));
+    Test.assertEqual(120000, run.adjustRest(60000, 30));
+    Test.assertEqual(120000, run.restLeftMs(60000));
+    var saved = run.snapshot();
+    var restored = Fx.squats();
+    restored.restore(saved[1] as Array, saved[0] as Array, saved[2] as Number,
+        saved[3] as Number, saved[4] as Number, saved[5] as Boolean);
+    Test.assertEqual(120000, restored.restLeftMs(60000));
+    Test.assertEqual(60000, restored.adjustRest(60000, -60));
+    Test.assertEqual(60000, restored.restLeftMs(60000));
+    Test.assertEqual(0, restored.adjustRest(60000, -120));
+    Test.assertEqual(0, restored.restLeftMs(60000));
+    restored.startNext();
+    Test.assert(!restored.resting());
+    return true;
+}
+
+(:test)
 function testWeightTweakAdjustsThisSetOnly(logger as Test.Logger) as Boolean {
     var run = Fx.squats();
     // 100 kg target, 1.25 kg steps: +1 -> 101.25, logged instead of 100.

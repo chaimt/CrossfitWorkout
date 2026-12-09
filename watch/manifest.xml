@@ -12,7 +12,7 @@
         minSdkVersion="5.2.0"
         name="@Strings.AppName"
         type="watch-app"
-        version="0.1.5">
+        version="0.1.6">
 
         <!-- REQ-WP01: the MVP targets the Forerunner 965 only. -->
         <iq:products>

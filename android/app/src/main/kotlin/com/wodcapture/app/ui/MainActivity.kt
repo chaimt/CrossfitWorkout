@@ -74,6 +74,7 @@ object Routes {
     const val RESULTS_ROUTE = "results?log={log}"
     const val WORKOUT_RESULTS = "workout-results/{id}"
     const val TOP_LIFTS = "lifts"
+    const val BENCHMARKS = "benchmarks"
     const val MANUAL = "manual"
     const val DEVICE = "device"
     const val SETTINGS = "settings"
@@ -132,7 +133,13 @@ fun AppRoot(vm: AppViewModel) {
                     logFor = entry.arguments?.getString("log"),
                 )
             }
-            composable(Routes.TOP_LIFTS) { TopLiftsScreen(vm, back = { nav.popBackStack() }, open = { nav.navigate(Routes.review(it)) }) }
+            composable(Routes.TOP_LIFTS) {
+                TopLiftsScreen(
+                    vm, back = { nav.popBackStack() }, open = { nav.navigate(Routes.review(it)) },
+                    benchmarks = { nav.navigate(Routes.BENCHMARKS) },
+                )
+            }
+            composable(Routes.BENCHMARKS) { BenchmarkHistoryScreen(vm, back = { nav.popBackStack() }, open = { nav.navigate(Routes.workoutResults(it)) }) }
             composable(Routes.DEVICE) { DeviceScreen(vm, back = { nav.popBackStack() }) }
             composable(Routes.SETTINGS) { SettingsScreen(vm, back = { nav.popBackStack() }) }
         }

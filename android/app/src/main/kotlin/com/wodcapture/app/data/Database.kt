@@ -144,6 +144,8 @@ data class ChunkTransferEntity(@PrimaryKey val targetKey: String, val xid: Strin
 interface WodDao {
     @Query("SELECT * FROM workouts WHERE archived = 0 ORDER BY updatedAt DESC")
     fun library(): Flow<List<WorkoutEntity>>
+    @Query("SELECT * FROM workouts ORDER BY updatedAt DESC")
+    fun allWorkouts(): Flow<List<WorkoutEntity>>
 
     @Query("SELECT * FROM workouts WHERE id = :id")
     fun workout(id: String): WorkoutEntity?
@@ -157,6 +159,8 @@ interface WodDao {
         SELECT id, revision, workoutJson, updatedAt FROM workouts WHERE id = :id
     """)
     fun observeWorkoutRevisions(id: String): Flow<List<WorkoutRevisionEntity>>
+    @Query("SELECT * FROM workout_revisions")
+    fun allWorkoutRevisions(): Flow<List<WorkoutRevisionEntity>>
 
     @Upsert fun upsertWorkout(w: WorkoutEntity)
     @Query("UPDATE workouts SET status = 'saved', updatedAt = :nowSec WHERE id = :id AND revision = :revision AND archived = 0 AND status != 'saved'")
