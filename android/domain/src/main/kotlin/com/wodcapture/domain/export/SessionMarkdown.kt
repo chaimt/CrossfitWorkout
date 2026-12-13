@@ -223,7 +223,7 @@ object SessionMarkdown {
 
     private fun measureText(m: Measure?): String = when (m?.kind) {
         MeasureKind.REPS -> "${MassMath.format(m.value ?: 0.0)} "
-        MeasureKind.CALORIES -> "${MassMath.format(m.value ?: 0.0)} cal "
+        MeasureKind.CALORIES -> DisplayText.calories(m)?.let { "$it " }.orEmpty()
         MeasureKind.DISTANCE -> "${MassMath.format(m.value ?: 0.0)} ${m.unit?.wire ?: ""} "
         MeasureKind.DURATION -> "${DisplayText.clock(m.value?.toInt() ?: 0)} "
         MeasureKind.MAX -> "Max "

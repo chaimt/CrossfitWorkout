@@ -1,5 +1,6 @@
 package com.wodcapture.domain.model
 
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonClassDiscriminator
@@ -215,17 +216,16 @@ enum class ItemRole {
 @Serializable
 data class Progression(val repsPerRound: Int)
 
-/**
- * One measure of an item (REQ-DM05): a single value, e.g. `15 cal`.
- * A board pair like `15/12 cal` is unparsed text: the single value stays unset
- * and the raw pair is preserved in the item/measure notes for the athlete to edit.
- */
+/** One measure of an item (REQ-DM05). For calories, [value] can select a single target. */
 @Serializable
 data class Measure(
     val kind: MeasureKind,
     val value: Double? = null,
     /** Distance unit for [MeasureKind.DISTANCE]. */
     val unit: DistanceUnit? = null,
+    /** Slash-separated calorie targets in board order, shown together when [value] is unset. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val calorieOptions: List<Int> = emptyList(),
 )
 
 @Serializable

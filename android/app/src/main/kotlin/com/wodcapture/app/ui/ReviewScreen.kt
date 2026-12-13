@@ -80,6 +80,7 @@ import com.wodcapture.domain.model.Scoring
 import com.wodcapture.domain.model.StrengthSets
 import com.wodcapture.domain.model.Tabata
 import com.wodcapture.domain.model.Workout
+import com.wodcapture.domain.parser.ParsedWorkoutRepair
 import com.wodcapture.domain.model.WorkoutSection
 import com.wodcapture.domain.model.Warmups
 import com.wodcapture.domain.parser.JobState
@@ -109,12 +110,16 @@ fun ReviewScreen(vm: AppViewModel, id: String, back: () -> Unit, logResult: (Str
 
 @Composable
 private fun ReviewContent(vm: AppViewModel, e: WorkoutEntity, back: () -> Unit, logResult: (String) -> Unit, viewResults: () -> Unit) {
-    var draft by remember(e.id, e.revision) { mutableStateOf(Warmups.prepare(DomainJson.decodeWorkout(e.workoutJson))) }
+    val parse = remember(e.parseJson) { vm.parseResultOf(e) }
+    var draft by remember(e.id, e.revision) {
+        val workout = DomainJson.decodeWorkout(e.workoutJson)
+        val repaired = if (workout.source.parser == "cloud") ParsedWorkoutRepair.repair(workout, parse?.diagnostics.orEmpty()) else workout
+        mutableStateOf(Warmups.prepare(repaired))
+    }
     var levels by remember(e.id) { mutableStateOf(mapOf<String, String>()) }
     val settings by vm.settings.collectAsState()
     val runs by vm.runs.collectAsState()
     val job by vm.observeJob(e.id).collectAsState(initial = null)
-    val parse = remember(e.parseJson) { vm.parseResultOf(e) }
     val review = remember(draft, levels, settings) { vm.review(draft, levels) }
     val lowConfidence = parse?.diagnostics.orEmpty().filter { it.confidence != Confidence.HIGH }.mapNotNull { d -> d.nodeId?.let { it to d } }.toMap()
     val images = remember(e.imagePaths) { Json.decodeFromString(ListSerializer(String.serializer()), e.imagePaths).map(::File) }
@@ -503,11 +508,14 @@ private fun ItemEditor(vm: AppViewModel, part: Part, item: Item, suggestion: Loa
         TimeField("Rest", item.sets.firstOrNull()?.restSec, cell) { s -> set { Editing.reshapeSets(it, it.sets.size, null, s, vm::newId) } }
     }
     SuggestionChip(suggestion) { applied -> set { it.copy(load = applied) } }
+    val measure = item.measure ?: Measure(MeasureKind.REPS)
     Grid {
         val cell = Modifier
-        val measure = item.measure ?: Measure(MeasureKind.REPS)
         if (!strength) {
-            Choice("Measure", measure.kind, MeasureKind.entries, { pretty(it.name) }, cell) { k -> set { it.copy(measure = measure.copy(kind = k)) } }
+            Choice("Measure", measure.kind, MeasureKind.entries, { pretty(it.name) }, cell) { kind ->
+                val options = measure.calorieOptions.takeIf { kind == MeasureKind.CALORIES }.orEmpty()
+                set { it.copy(measure = measure.copy(kind = kind, calorieOptions = options)) }
+            }
             if (measure.kind !in setOf(MeasureKind.REP_SCHEME, MeasureKind.MAX)) {
                 DoubleField("Value", measure.value, cell) { v -> set { it.copy(measure = measure.copy(value = v)) } }
             }
@@ -515,6 +523,22 @@ private fun ItemEditor(vm: AppViewModel, part: Part, item: Item, suggestion: Loa
         var loadText by remember(item.id) { mutableStateOf(LoadText.format(item.load)) }
         Field("Load", loadText, cell, placeholder = "43 kg, 95 lb, 80%") { t -> loadText = t; set { it.copy(load = LoadText.parse(t)) } }
         // No Implements field (owner request 2026-11-20): count stays 1, load is per implement.
+    }
+    if (!strength && measure.kind == MeasureKind.CALORIES && measure.calorieOptions.size == 2) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+                selected = measure.value == null,
+                onClick = { set { it.copy(measure = measure.copy(value = null)) } },
+                label = { Text("${measure.calorieOptions.joinToString("/")} cal") },
+            )
+            measure.calorieOptions.distinct().forEach { target ->
+                FilterChip(
+                    selected = measure.value == target.toDouble(),
+                    onClick = { set { it.copy(measure = measure.copy(value = target.toDouble())) } },
+                    label = { Text("$target cal") },
+                )
+            }
+        }
     }
     if (strength) StrengthSetRows(vm, part, item, onChange)
 }

@@ -78,7 +78,7 @@ object EvalHarness {
             when (n) {
                 is Item -> {
                     out["$k.movement"] = FieldCategory.MOVEMENTS to (n.movementId ?: "?" + n.name.lowercase())
-                    n.measure?.let { m -> out["$k.measure"] = FieldCategory.REPS to "${m.kind}:${m.value}:${m.unit}" }
+                    n.measure?.let { m -> out["$k.measure"] = FieldCategory.REPS to "${m.kind}:${m.value}:${m.unit}:${m.calorieOptions}" }
                     n.load?.let { out["$k.load"] = FieldCategory.LOADS to loadKey(it) }
                     if (n.sets.isNotEmpty()) {
                         out["$k.sets"] = FieldCategory.REPS to n.sets.joinToString(",") { s -> "${s.reps.value}-${s.reps.upTo}-${s.reps.max}" }

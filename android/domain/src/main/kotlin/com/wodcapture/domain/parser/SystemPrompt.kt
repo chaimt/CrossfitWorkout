@@ -8,7 +8,7 @@ import com.wodcapture.domain.catalog.MovementCatalog
  * per-request data so prompt caching applies; bump [VERSION] whenever the text changes.
  */
 object SystemPrompt {
-    const val VERSION = "wod-parse-v3"
+    const val VERSION = "wod-parse-v4"
 
     fun build(catalog: MovementCatalog): String = buildString {
         append(INSTRUCTIONS.trimIndent()).append("\n\n")
@@ -53,7 +53,11 @@ object SystemPrompt {
           Supersets A1/A2 are one part with a `group` kind `superset`; complexes "3 PC + 1 PJ" are a
           group kind `complex`.
         - Format: for_time {capSec, eachRoundForTime}; amrap {durationSec}; emom {intervalSec,
-          intervalCount, stations [{nodeId, workSec}] (omit nodeId for a rest station)}; tabata;
+          intervalCount, stations [{nodeId, workSec}]}. A station nodeId must refer to an item.
+          Omit nodeId only for a rest station. Omit stations entirely when the same full list runs
+          in every EMOM interval. Use intervals for repeated windows with a movement sequence
+          followed by max reps; write the sequence once and omit rest unless it is prescribed.
+          Other formats: tabata;
           intervals {rounds, workSec, restSec, inner}; max_effort; strength_sets; build_to_max;
           death_by; not_for_time.
         - Scoring: for_time -> time; amrap -> rounds_reps (or reps when the board says total reps);
@@ -66,8 +70,10 @@ object SystemPrompt {
           team values.
 
         Loads and units (store what is written, never convert)
-        - A board pair like "95/65", "15/12 cal", '24/20"' is NOT a value: leave the load/measure
-          value unset and keep the raw pair verbatim in item notes/rawText for the athlete to edit.
+        - For a calorie pair like "18/14 Calorie Row", use measure {kind:"calories",
+          calorieOptions:[18,14]} with no value. Preserve the pair in the same order in rawText.
+          For weight and height pairs such as "95/65" or '24/20"', leave the value unset and
+          keep the raw pair verbatim in item notes/rawText for the athlete to edit.
         - No unit written: unit "unspecified" plus guessedUnit. Guess lb for standard CrossFit pairs
           (95/65, 135/95, 225/155, 53/35, 20/14, 50/35...), otherwise kg, and add an assumption.
         - "#" = lb. pood/pd = pood. "1.5xBW" = percent_bodyweight 150. "@RPE8" = set rpe 8.
@@ -111,8 +117,13 @@ object SystemPrompt {
         120 intervalCount 6, body [group complex [3 power_clean, 1 push_jerk]] load athlete_choice
         "build", scoring load.
         "EMOM 16 / 1: 15/12 cal row / 2: 12 T2B / 3: :40 max DU / 4: rest" -> emom 60 x16, items row
-        (calories 15, notes "Board: 15/12 cal"), toes_to_bar (reps 12), double_under (max), stations [row, t2b, du workSec 40,
+        (calorieOptions [15,12], no value), toes_to_bar (reps 12), double_under (max), stations [row, t2b, du workSec 40,
         rest], scoring completion manual.
+        "Every 4 Minutes For 24 Minutes / 18/14 Calorie Row / 8 Squat Cleans 61/43KG / Max Burpees /
+        Score Is Total Burpees / 2 Heats, Second Heat Starts 2 Minutes Later" -> intervals rounds 6,
+        workSec 240, restSec 0, inner max_effort. Body in order: row (calorieOptions [18,14]), clean
+        (reps 8; preserve the load pair in rawText), burpee (max). Scoring reps, aggregation sum,
+        manual true for the total burpees. Keep the logistics for the second heat in part notes.
         "15' AMRAP / 3 LBO DB / 3 DB HC2OH (Board: 50/35) / 30' WL / +3 each rd (not lunges)" -> amrap 900,
         progression repsPerRound 3 on the first two items, walking_lunge distance 30 ft, scoring reps
         manual; assumptions: "15' = minutes", "30' = feet".

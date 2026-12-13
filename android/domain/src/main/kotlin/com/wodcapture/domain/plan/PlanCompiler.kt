@@ -605,7 +605,7 @@ private class PartCompiler(
         val window = workSec?.let { DisplayText.clock(it) + " " }.orEmpty()
         return window + when (m?.kind) {
             MeasureKind.REPS -> "$v "
-            MeasureKind.CALORIES -> "$v cal "
+            MeasureKind.CALORIES -> DisplayText.calories(m)?.let { "$it " }.orEmpty()
             MeasureKind.DISTANCE -> "$v ${m.unit?.wire ?: ""} "
             MeasureKind.DURATION -> "${DisplayText.clock(m.value?.toInt() ?: 0)} "
             MeasureKind.MAX -> "Max "

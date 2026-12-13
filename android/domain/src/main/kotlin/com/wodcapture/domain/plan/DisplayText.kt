@@ -1,5 +1,8 @@
 package com.wodcapture.domain.plan
 
+import com.wodcapture.domain.load.MassMath
+import com.wodcapture.domain.model.Measure
+
 /** Watch display limits (protocol §8, REQ-WP04, REQ-SY06). */
 object WatchLimits {
     const val LINE = 28
@@ -19,6 +22,11 @@ object WatchLimits {
 
 /** Formatting helpers for pre-rendered watch text (D2: the watch never formats notation). */
 object DisplayText {
+    fun calories(measure: Measure): String? {
+        val target = measure.value?.let(MassMath::format) ?: measure.calorieOptions.joinToString("/")
+        return target.takeIf { it.isNotEmpty() }?.let { "$it cal" }
+    }
+
     /** `480` → "8:00", `40` → "0:40", `3600` → "1:00:00". */
     fun clock(sec: Int): String {
         val h = sec / 3600

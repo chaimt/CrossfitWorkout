@@ -147,7 +147,7 @@ object Fixtures {
                 id = fid(3, 1, 1), kind = PartKind.METCON,
                 format = Emom(60, 16, stations = listOf(Station(node(3, 1)), Station(node(3, 2)), Station(node(3, 3), workSec = 40), Station(null))),
                 body = listOf(
-                    Item(node(3, 1), "row", "Row", measure = Measure(MeasureKind.CALORIES, 15.0), notes = "Board: 15/12 cal"),
+                    Item(node(3, 1), "row", "Row", measure = Measure(MeasureKind.CALORIES, calorieOptions = listOf(15, 12)), notes = "Board: 15/12 cal"),
                     Item(node(3, 2), "toes_to_bar", "Toes-to-bar", measure = reps(12)),
                     Item(node(3, 3), "double_under", "Double-under", measure = Measure(MeasureKind.MAX)),
                 ),

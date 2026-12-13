@@ -207,8 +207,12 @@
       "required": ["kind"],
       "properties": {
         "kind": { "enum": ["reps", "rep_scheme", "max", "calories", "distance", "duration"] },
-        "value": { "type": "number", "description": "Single value; seconds for duration. Board pairs like 15/12 are not values: keep them in notes/rawText." },
-        "unit": { "enum": ["m", "km", "mi", "ft", "yd"] }
+        "value": { "type": "number", "description": "Single or selected target; seconds for duration." },
+        "unit": { "enum": ["m", "km", "mi", "ft", "yd"] },
+        "calorieOptions": {
+          "description": "For calories only. Two alternative targets in board order, e.g. [18,14] for '18/14 cal'. Omit value unless a single target was selected.",
+          "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 1 }
+        }
       }
     },
     "Length": {

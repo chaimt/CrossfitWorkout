@@ -8,8 +8,12 @@ import com.wodcapture.domain.eval.EvalHarness
 import com.wodcapture.domain.isWireUuid
 import com.wodcapture.domain.model.BodyTree
 import com.wodcapture.domain.model.Emom
+import com.wodcapture.domain.model.Intervals
 import com.wodcapture.domain.model.ParseResult
 import com.wodcapture.domain.model.SourceKind
+import com.wodcapture.domain.plan.CompileResult
+import com.wodcapture.domain.plan.PlanCompiler
+import com.wodcapture.domain.plan.WatchPart
 import com.wodcapture.domain.validation.WorkoutValidator
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -177,6 +181,81 @@ class CloudLlmParserTest {
         assertEquals(4000, o.usage!!.cacheReadTokens)
         assertTrue(WorkoutValidator.validate(w).canSend)
         assertEquals(1.0, EvalHarness.compare("H3", Fixtures.h3.expected, w).accuracy)
+    }
+
+    @Test
+    fun wholeSequenceIntervalsKeepBothCalorieTargetsAndScoreBurpees() {
+        val result = parseMetcon(legacy = false)
+        val part = result.workout.parts.single()
+        val format = assertIs<Intervals>(part.format)
+        assertEquals(6, format.rounds)
+        assertEquals(240, format.workSec)
+        assertEquals(0, format.restSec)
+        val row = BodyTree.items(part.body).first()
+        assertEquals(listOf(18, 14), row.measure?.calorieOptions)
+        assertNull(row.measure?.value)
+
+        val plan = compileMetcon(result)
+        assertEquals(listOf("18/14 cal Row", "8 Squat cleans", "Max Burpees"), plan.mv)
+        assertEquals("reps", plan.sc.ty)
+        assertEquals(true, plan.sc.man)
+        assertEquals("sum", plan.sc.agg)
+        assertEquals("2 heats, second heat starts 2 minutes later", part.notes)
+
+        val selectedRow = row.copy(measure = row.measure?.copy(value = 14.0))
+        val selectedWorkout = result.workout.copy(parts = listOf(part.copy(body = listOf(selectedRow) + part.body.drop(1))))
+        assertEquals("14 cal Row", compileMetcon(result.copy(workout = selectedWorkout)).mv?.first())
+    }
+
+    @Test
+    fun legacyWholeBodyStationAndCaloriePairAreRecoveredFromParsedDraft() {
+        val json = metconReply(legacy = true)
+        val draft = IdNormalizer(IdSource.sequential()).normalize(DomainJson.decodeParseResult(json))
+        val findings = WorkoutValidator.validate(draft.workout).issues
+        assertTrue(findings.any { it.code == "invalid_station" })
+        assertTrue(findings.any { it.code == "missing_value" })
+        val repaired = ParsedWorkoutRepair.repair(draft.workout, draft.diagnostics)
+        assertTrue(assertIs<Emom>(repaired.parts.single().format).stations.isEmpty())
+        assertEquals(draft.workout.parts.single().body.single().id, repaired.parts.single().body.single().id)
+        assertEquals("18/14 cal Row", compileMetcon(draft.copy(workout = repaired)).mv?.first())
+        assertEquals("18/14 cal Row", compileMetcon(parseMetcon(legacy = true)).mv?.first())
+    }
+
+    private fun compileMetcon(result: ParseResult): WatchPart {
+        val workout = result.workout
+        assertTrue(WorkoutValidator.validate(workout).canSend)
+        val plan = assertIs<CompileResult.Success>(
+            PlanCompiler(TestSupport.catalog).compile(workout, TestSupport.profile, Fixtures.h3.identity),
+        ).plan.p.single()
+        assertEquals(List(6) { "work" to 240 }, plan.seg?.map { it.k to it.d })
+        return plan
+    }
+
+    private fun parseMetcon(legacy: Boolean): ParseResult = assertIs<ParseOutcome.Success>(
+        parser(Scripted({ ok(metconReply(legacy)) })).parse(ParseInput(text = "Every 4 minutes for 24 minutes")),
+    ).result
+
+    private fun metconReply(legacy: Boolean): String {
+        val format = if (legacy) {
+            """{"type":"emom","intervalSec":240,"intervalCount":6,"stations":[{"nodeId":"g1"}]}"""
+        } else {
+            """{"type":"intervals","rounds":6,"workSec":240,"inner":"max_effort"}"""
+        }
+        val rowMeasure = if (legacy) """{"kind":"calories"}""" else """{"kind":"calories","calorieOptions":[18,14]}"""
+        val movements = """
+            [
+              {"type":"item","id":"n1","movementId":"row","name":"Row","rawText":"18/14 Calorie Row","measure":$rowMeasure},
+              {"type":"item","id":"n2","movementId":"clean","name":"Squat cleans","measure":{"kind":"reps","value":8},"rawText":"8 Squat Cleans 61/43KG"},
+              {"type":"item","id":"n3","movementId":"burpee","name":"Burpees","measure":{"kind":"max"}}
+            ]
+        """
+        val body = if (legacy) """[{"type":"group","id":"g1","kind":"sequence","children":$movements}]""" else movements
+        return """
+            {"workout":{"id":"w1","title":"Metcon","parts":[
+              {"id":"p1","format":$format,"body":$body,"scoring":{"type":"reps","aggregation":"sum","manual":true},
+               "notes":"2 heats, second heat starts 2 minutes later"}
+            ]}}
+        """.trimIndent()
     }
 
     @Test

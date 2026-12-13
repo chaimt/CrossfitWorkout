@@ -32,6 +32,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +43,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +68,7 @@ fun LibraryScreen(vm: AppViewModel, open: (String) -> Unit, capture: () -> Unit,
     val runs by vm.runs.collectAsState()
     val watchDeliveries by vm.watchDeliveries.collectAsState()
     var query by remember { mutableStateOf("") }
+    var compact by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<WorkoutEntity?>(null) }
     val shown = library.filter { query.isBlank() || it.title.contains(query, true) || it.workoutJson.contains(query, true) }
     Column(Modifier.fillMaxSize()) {
@@ -93,16 +98,34 @@ fun LibraryScreen(vm: AppViewModel, open: (String) -> Unit, capture: () -> Unit,
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 )
             }
+            item {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = !compact,
+                        onClick = { compact = false },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    ) { Text("Detailed") }
+                    SegmentedButton(
+                        selected = compact,
+                        onClick = { compact = true },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    ) { Text("Compact") }
+                }
+            }
             if (shown.isEmpty()) item {
                 if (library.isEmpty()) EmptyState("No workouts yet", "Scan today's whiteboard, or build the warm-up, weights and metcon by hand.")
                 else EmptyState("Nothing matches “$query”", "Try a movement name such as “thruster”.")
             }
             items(shown, key = { it.id }) { w ->
-                WorkoutRow(
-                    w, runs[w.id].orEmpty(), w.id in watchDeliveries,
-                    open = { open(w.id) }, results = { go(Routes.workoutResults(w.id)) },
-                    duplicate = { vm.duplicate(w.id, open) }, delete = { confirmDelete = w },
-                )
+                if (compact) {
+                    CompactWorkoutRow(w, open = { open(w.id) })
+                } else {
+                    WorkoutRow(
+                        w, runs[w.id].orEmpty(), w.id in watchDeliveries,
+                        open = { open(w.id) }, results = { go(Routes.workoutResults(w.id)) },
+                        duplicate = { vm.duplicate(w.id, open) }, delete = { confirmDelete = w },
+                    )
+                }
             }
         }
     }
@@ -154,6 +177,25 @@ private fun StartTile(title: String, body: String, bg: Color, fg: Color, modifie
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
             Text(body, style = MaterialTheme.typography.bodySmall, color = fg.copy(alpha = 0.85f))
+        }
+    }
+}
+
+@Composable
+private fun CompactWorkoutRow(w: WorkoutEntity, open: () -> Unit) {
+    Panel(onClick = open) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                w.title.ifBlank { "Untitled" },
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Hint(Summaries.day(w.date))
         }
     }
 }

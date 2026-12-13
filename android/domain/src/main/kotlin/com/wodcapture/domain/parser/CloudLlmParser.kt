@@ -202,7 +202,7 @@ class CloudLlmParser(
 
     private fun finish(r: ParseResult, input: ParseInput): ParseResult {
         val normalized = IdNormalizer(ids).normalize(r)
-        val w = normalized.workout
+        val w = ParsedWorkoutRepair.repair(normalized.workout, normalized.diagnostics)
         return normalized.copy(
             workout = w.copy(
                 schemaVersion = 1,

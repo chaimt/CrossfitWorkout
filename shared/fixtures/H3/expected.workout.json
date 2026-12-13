@@ -42,7 +42,10 @@
           "name": "Row",
           "measure": {
             "kind": "calories",
-            "value": 15.0
+            "calorieOptions": [
+              15,
+              12
+            ]
           },
           "count": 1,
           "modifiers": [],

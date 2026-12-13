@@ -238,10 +238,16 @@ object WorkoutValidator {
         if (n.movementId == null) warn("free_text_movement", "'${n.name}' is not in the catalog", n.id, "movementId")
         if (n.count !in 1..4) b("invalid_bounds", "Implement count must be 1–4", n.id, "count")
         n.measure?.let { m ->
+            val hasCalorieOptions = m.kind == MeasureKind.CALORIES && m.calorieOptions.isNotEmpty()
+            if (m.calorieOptions.isNotEmpty() &&
+                (!hasCalorieOptions || m.calorieOptions.size != 2 || m.calorieOptions.any { it <= 0 })
+            ) {
+                b("invalid_bounds", "Calorie alternatives need two positive targets", n.id, "measure.calorieOptions")
+            }
             if (m.kind in setOf(MeasureKind.REPS, MeasureKind.CALORIES, MeasureKind.DISTANCE, MeasureKind.DURATION)) {
                 when {
-                    m.value == null -> b("missing_value", "${m.kind.name.lowercase()} needs a value", n.id, "measure.value")
-                    m.value <= 0 -> b("invalid_bounds", "Measure must be positive", n.id, "measure.value")
+                    m.value == null && !hasCalorieOptions -> b("missing_value", "${m.kind.name.lowercase()} needs a value", n.id, "measure.value")
+                    m.value != null && m.value <= 0 -> b("invalid_bounds", "Measure must be positive", n.id, "measure.value")
                 }
             }
             if (m.kind == MeasureKind.DISTANCE && m.unit == null) b("missing_unit", "Distance needs a unit", n.id, "measure.unit")
