@@ -396,7 +396,8 @@
       "properties": {
         "type": { "const": "strength_sets" },
         "setRefs": { "type": "array", "items": { "type": "string" } },
-        "topWeight": { "$ref": "#/$defs/Mass", "description": "the session's top weight: the 100 % each set's ofTop is read against (REQ-AE08)." }
+        "topWeight": { "$ref": "#/$defs/Mass", "description": "the session's top weight: the 100 % each set's ofTop is read against (REQ-AE08)." },
+        "intervalSec": { "type": "integer", "minimum": 1, "maximum": 3600 }
       }
     },
     "BuildToMax": {

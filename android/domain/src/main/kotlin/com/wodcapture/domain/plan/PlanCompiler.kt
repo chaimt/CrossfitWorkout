@@ -323,13 +323,18 @@ private class PartCompiler(
 
     private fun strength(): WatchPart? {
         val items = BodyTree.items(part.body).filter { it.sets.isNotEmpty() }
-        val refs = (part.format as StrengthSets).setRefs
+        val format = part.format as StrengthSets
+        val refs = format.setRefs
         val ordered: List<Pair<Item, StrengthSet>> = if (refs.isEmpty()) items.flatMap { i -> i.sets.map { i to it } }
         else refs.mapNotNull { r -> items.firstNotNullOfOrNull { i -> i.sets.firstOrNull { it.id == r }?.let { i to it } } }
-        items.forEach(::strengthLines)
+        format.intervalSec?.let { lines += "Every ${DisplayText.clock(it)} x${ordered.size}" }
+        items.forEach { strengthLines(it, showRest = format.intervalSec == null) }
         if (ordered.size > WatchLimits.SETS) return fail("too_many_sets", "${ordered.size} sets; the watch takes at most ${WatchLimits.SETS}")
-        val sets = ordered.mapIndexed { idx, (item, set) -> watchSet(item, set, isLast = idx == ordered.lastIndex) ?: return null }
-        return part(mode = "strength_sets", sets = sets, nameFallback = items.firstOrNull()?.let { strengthName(it) })
+        val sets = ordered.mapIndexed { idx, (item, set) ->
+            val rest = if (format.intervalSec != null || idx == ordered.lastIndex) 0 else set.restSec ?: profile.defaultRestSec
+            watchSet(item, set, rest) ?: return null
+        }
+        return part(mode = "strength_sets", sets = sets, iv = format.intervalSec, nameFallback = items.firstOrNull()?.let { strengthName(it) })
     }
 
     private fun buildToMax(f: BuildToMax): WatchPart? {
@@ -350,7 +355,7 @@ private class PartCompiler(
         return part(mode = "build_to_max", sets = listOf(set), att = f.attemptLimit ?: DEFAULT_ATTEMPTS, win = f.windowSec)
     }
 
-    private fun watchSet(item: Item, set: StrengthSet, isLast: Boolean): WatchSet? {
+    private fun watchSet(item: Item, set: StrengthSet, restSec: Int): WatchSet? {
         val ctx = LoadContext(item.movementId, implementOf(item), item.count)
         val resolved = resolver.resolve(set.load ?: item.load, ctx)
         val unit = profile.unitFor(implementOf(item))
@@ -388,7 +393,7 @@ private class PartCompiler(
             rx = repText(set),
             w = load,
             bw = bw,
-            rest = if (isLast) 0 else (set.restSec ?: profile.defaultRestSec),
+            rest = restSec,
             ty = set.setType.wire,
             nt = nt,
         )
@@ -412,10 +417,10 @@ private class PartCompiler(
     }
 
     /** Summary, shared rest and tempo lines of one strength movement. */
-    private fun strengthLines(item: Item) {
+    private fun strengthLines(item: Item, showRest: Boolean) {
         addWrapped(strengthSummaryLine(item))
         val rests = item.sets.mapNotNull { it.restSec }.distinct()
-        if (rests.size == 1 && rests[0] > 0) lines += "Rest ${DisplayText.clock(rests[0])}"
+        if (showRest && rests.size == 1 && rests[0] > 0) lines += "Rest ${DisplayText.clock(rests[0])}"
         item.sets.firstNotNullOfOrNull { it.tempo }?.let { lines += "Tempo $it" }
     }
 
@@ -431,7 +436,7 @@ private class PartCompiler(
     }
 
     private fun setNameOrNull(item: Item): String? {
-        val candidates = listOfNotNull(item.displayName, item.name, catalog.shortName(item.movementId))
+        val candidates = listOfNotNull(item.displayName, item.name, movementShortName(item))
         return candidates.firstOrNull { it.length <= WatchLimits.SET_NAME } ?: run {
             errors += CompileError("line_too_long", "Name '${item.name}' exceeds ${WatchLimits.SET_NAME} characters; shorten it in review", part.id, item.id)
             null
@@ -448,7 +453,7 @@ private class PartCompiler(
                 lines += emomTitle(f)
                 BodyTree.items(part.body).forEach { addItemLines(it, null) }
             }
-            is StrengthSets -> BodyTree.items(part.body).forEach(::strengthLines)
+            is StrengthSets -> BodyTree.items(part.body).forEach { strengthLines(it, showRest = f.intervalSec == null) }
             else -> {
                 headerLines(f, program)
                 bodyLines(program)
@@ -594,7 +599,7 @@ private class PartCompiler(
         val progression = item.progression?.let { " +${it.repsPerRound}/rd" }.orEmpty()
         val side = if (item.side == Side.EACH) " /side" else ""
         val mods = if (fallback && item.modifiers.isNotEmpty()) item.modifiers.joinToString(" ", postfix = " ") else ""
-        val names = listOfNotNull(item.displayName, item.name, catalog.shortName(item.movementId)).distinct()
+        val names = listOfNotNull(item.displayName, item.name, movementShortName(item)).distinct()
         val candidates = names.map { n -> "$qty$mods$n$side$load$height$progression".trim() }
         return DisplayText.firstFitting(candidates) ?: candidates.first()
     }
@@ -618,6 +623,9 @@ private class PartCompiler(
     }
 
     private fun displayName(item: Item): String = item.displayName ?: item.name
+
+    private fun movementShortName(item: Item): String? =
+        catalog.shortName(item.movementId) ?: catalog.shortName(catalog.lookup(item.name)?.id)
 
     private fun implementOf(item: Item): String? = item.implement ?: catalog.byId(item.movementId)?.implement
 
@@ -668,6 +676,7 @@ private class PartCompiler(
         sets: List<WatchSet>? = null,
         att: Int? = null,
         win: Int? = null,
+        iv: Int? = null,
         cap: String? = null,
         ld: List<WatchLoadItem>? = null,
         nameFallback: String? = null,
@@ -700,6 +709,7 @@ private class PartCompiler(
             sets = sets,
             att = att,
             win = win,
+            iv = iv,
             sc = score,
             ld = ld,
             ra = part.restAfterSec?.takeIf { it > 0 },

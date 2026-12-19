@@ -297,7 +297,11 @@ private fun PartEditor(
             Choice("Kind", part.kind, PartKind.entries, { pretty(it.name) }, cell) { onChange(part.copy(kind = it)) }
             Choice("Format", Editing.formatType(part.format), if (warmup) listOf("for_time", "not_for_time") else Editing.formatTypes,
                 { if (warmup && it == "not_for_time") "Rounds" else formatNames[it] ?: it }, cell) { t ->
-                val format = if (warmup && t == "for_time") ForTime(capSec = Warmups.timeCap(part)) else Editing.newFormat(t)
+                val format = when {
+                    warmup && t == "for_time" -> ForTime(capSec = Warmups.timeCap(part))
+                    t == "strength_sets" && part.format is Emom -> StrengthSets(intervalSec = (part.format as Emom).intervalSec)
+                    else -> Editing.newFormat(t)
+                }
                 onChange(part.copy(format = format, scoring = part.scoring.copy(type = Editing.defaultScore(t))))
             }
             if (!warmup) Choice("Score", part.scoring.type, ScoreType.entries, { pretty(it.name) }, cell) { onChange(part.copy(scoring = part.scoring.copy(type = it))) }
@@ -415,7 +419,10 @@ private fun FormatEditor(part: Part, onChange: (com.wodcapture.domain.model.Form
             IntField("Reps per attempt", f.repsPerSet, Modifier) { onChange(f.copy(repsPerSet = it ?: 1)) }
             TimeField("Window", f.windowSec, Modifier) { onChange(f.copy(windowSec = it)) }
         }
-        is StrengthSets -> Hint("Every set's % · weight · reps is edited per lift below")
+        is StrengthSets -> {
+            TimeField("Time between set starts", f.intervalSec, Modifier) { onChange(f.copy(intervalSec = it)) }
+            Hint("Every set's % · weight · reps is edited per lift below")
+        }
         NotForTime -> Hint("For-quality list: movements run in order on a manual timer, no score")
         else -> Hint("Format edited as text in notes (v1)")
     }
@@ -505,7 +512,9 @@ private fun ItemEditor(vm: AppViewModel, part: Part, item: Item, suggestion: Loa
         val cell = Modifier
         IntField("Sets", item.sets.size, cell) { n -> set { Editing.reshapeSets(it, n ?: 0, null, null, vm::newId) } }
         IntField("Reps", item.sets.firstOrNull()?.reps?.value, cell) { r -> set { Editing.reshapeSets(it, it.sets.size, r, null, vm::newId) } }
-        TimeField("Rest", item.sets.firstOrNull()?.restSec, cell) { s -> set { Editing.reshapeSets(it, it.sets.size, null, s, vm::newId) } }
+        if ((part.format as? StrengthSets)?.intervalSec == null) {
+            TimeField("Rest", item.sets.firstOrNull()?.restSec, cell) { s -> set { Editing.reshapeSets(it, it.sets.size, null, s, vm::newId) } }
+        }
     }
     SuggestionChip(suggestion) { applied -> set { it.copy(load = applied) } }
     val measure = item.measure ?: Measure(MeasureKind.REPS)

@@ -210,7 +210,7 @@ function testOutboxAckOnlyDeliveryAndRetryBudget(logger as Test.Logger) as Boole
     Test.assert(Outbox.onAck(kv, "m2", "error") == null);
     Test.assertEqual(OS_BLOCKED, (Outbox.entries(kv)[0] as Array)[OB_STATE]);
     Test.assert(Outbox.next(kv, 5000) == null);
-    Outbox.unblockAll(kv, 5000);
+    Outbox.startManualDrain(kv, 5000);
     Test.assert(Outbox.next(kv, 5000) != null);
     return true;
 }

@@ -38,7 +38,7 @@ module RunMenus {
         }
         var sr = s.strength;
         if (sr != null) {
-            if (sr.resting()) {
+            if (sr.resting() && sr.intervalMs == 0) {
                 menu.addItem(new WatchUi.MenuItem("Add 30 sec rest", null, :restMore, null));
                 menu.addItem(new WatchUi.MenuItem("Remove 30 sec rest", null, :restLess, null));
                 menu.addItem(new WatchUi.MenuItem("Skip rest", null, :restSkip, null));

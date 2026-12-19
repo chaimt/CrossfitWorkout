@@ -67,6 +67,7 @@ data class WatchPart(
     val sets: List<WatchSet>? = null,
     val att: Int? = null,
     val win: Int? = null,
+    val iv: Int? = null,
     val sc: WatchScore,
     val ld: List<WatchLoadItem>? = null,
     val ra: Int? = null,

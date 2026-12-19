@@ -2456,6 +2456,19 @@
       "implement": "dumbbell"
     },
     {
+      "id": "dumbbell_hang_power_clean_and_jerk",
+      "name": "Dumbbell hang power clean and jerk",
+      "aliases": [
+        "DB hang power C&J",
+        "DB hang power clean and jerk"
+      ],
+      "ambiguousAliases": [],
+      "category": "dumbbell",
+      "measure": "reps",
+      "loadable": "Y",
+      "implement": "dumbbell"
+    },
+    {
       "id": "alternating_dumbbell_hang_clean_and_jerk",
       "name": "Alternating dumbbell hang clean and jerk",
       "aliases": [

@@ -74,10 +74,6 @@ class HomeMenu extends WatchUi.Menu2 {
         if (n == 0) {
             return "All sent";
         }
-        var link = app.link;
-        if (link != null && link.lastError != null) {
-            return n.format("%d") + " pending";
-        }
         return n.format("%d") + " pending";
     }
 }
@@ -111,7 +107,7 @@ class HomeDelegate extends WatchUi.Menu2InputDelegate {
             if (app.link != null) {
                 (app.link as PhoneLink).syncNow();
             }
-            item.setSubLabel("Syncing...");
+            item.setSubLabel("Sync requested");
             WatchUi.requestUpdate();
         } else if (id == :recovered) {
             _recovered();

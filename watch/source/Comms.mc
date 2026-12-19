@@ -26,11 +26,16 @@ class PhoneLink {
     const PUMP_MS = 5000;
     const RECEIVE_MS = 100;
     const MAX_INCOMING = 4;
+    const HELLO_ATTEMPTS = 3;
 
     private var _kv as Kv;
     private var _control as Array<Dictionary> = [] as Array<Dictionary>;
     private var _incoming as Array<Dictionary> = [] as Array<Dictionary>;
     private var _incomingPlanBytes as Number? = null;
+    private var _syncPending as Boolean = false;
+    private var _helloPending as Boolean = false;
+    private var _helloAttempts as Number = 0;
+    private var _helloNext as Number = 0;
     private var _busy as Boolean = false;
     private var _timer as Timer.Timer? = null;
     var lastError as String? = null;
@@ -47,11 +52,9 @@ class PhoneLink {
             return;
         }
         _timer = new Timer.Timer();
-        _arm(PUMP_MS);
         Communications.registerForPhoneAppMessages(method(:onPhoneMessage));
-        sendHello();
-        Outbox.startDrain(_kv, _nowSec(), false);
-        pump();
+        _requestHello();
+        _arm(RECEIVE_MS);
     }
 
     function stop() as Void {
@@ -67,26 +70,19 @@ class PhoneLink {
         return Time.now().value();
     }
 
-    //! hello at app start and after sync.req (docs/protocol.md 3.2).
-    function sendHello() as Void {
-        // Only the newest inventory matters; don't let hellos pile up while offline.
-        var kept = [] as Array<Dictionary>;
-        for (var i = 0; i < _control.size(); i++) {
-            if (!U.eq(U.str(_control[i], "t"), "hello")) {
-                kept.add(_control[i]);
-            }
-        }
-        _control = kept;
-        _control.add(Proto.hello(_kv, _nowSec(), Budget.free(_kv)));
-        _flush();
+    //! Build the newest inventory only when it is ready to send.
+    function _requestHello() as Void {
+        _helloPending = true;
+        _helloAttempts = 0;
+        _helloNext = 0;
     }
 
     //! REQ-SY13: disconnection suspends sending; queued messages wait for the
     //! next pump tick after the phone reconnects instead of failing transmits.
     function _linkUp() as Boolean {
-        var connected = System.getDeviceSettings().phoneConnected;
+        var connected = _phoneConnected();
         if (_connection.update(connected, _nowSec())) {
-            _control.add(Proto.hello(_kv, _nowSec(), Budget.free(_kv)));
+            _requestHello();
         }
         if (connected) {
             return true;
@@ -95,13 +91,16 @@ class PhoneLink {
         return false;
     }
 
+    function _phoneConnected() as Boolean {
+        return System.getDeviceSettings().phoneConnected;
+    }
+
     //! Explicit "Sync now" from the home screen.
     function syncNow() as Void {
-        var t = _nowSec();
-        Outbox.unblockAll(_kv, t);
-        Outbox.startDrain(_kv, t, true);
-        sendHello();
-        pump();
+        _syncPending = true;
+        if (_incoming.size() == 0) {
+            _arm(RECEIVE_MS);
+        }
     }
 
     //! A new result / session was queued: drain now (REQ-WO02).
@@ -136,6 +135,11 @@ class PhoneLink {
 
     function onTimer() as Void {
         if (_incoming.size() == 0) {
+            if (_syncPending) {
+                _syncPending = false;
+                Outbox.startManualDrain(_kv, _nowSec());
+                _requestHello();
+            }
             _arm(PUMP_MS);
             pump();
             return;
@@ -161,7 +165,7 @@ class PhoneLink {
     function _finishIncoming() as Void {
         _incoming = _incoming.slice(1, null);
         _incomingPlanBytes = null;
-        _arm(_incoming.size() == 0 ? PUMP_MS : RECEIVE_MS);
+        _arm(_incoming.size() == 0 && !_syncPending ? PUMP_MS : RECEIVE_MS);
     }
 
     function _handleIncoming(msg as Dictionary, bytes as Number?) as Void {
@@ -172,13 +176,12 @@ class PhoneLink {
             _control.add(out[i] as Dictionary);
         }
         if (res["hello"] as Boolean) {
-            _control.add(Proto.hello(_kv, _nowSec(), Budget.free(_kv)));
+            _requestHello();
         }
         if ((res["inbox"] as Boolean) && onInbox != null) {
             (onInbox as Method).invoke();
         }
-        _flush();
-        if (res["drain"] as Boolean) {
+        if (_control.size() > 0 || (res["drain"] as Boolean)) {
             pump();
         }
     }
@@ -189,10 +192,18 @@ class PhoneLink {
             return;
         }
         if (_control.size() > 0) {
-            _flush();
+            var msg = _control[0];
+            _control = _control.slice(1, null);
+            _transmit(msg, null);
             return;
         }
         var t = _nowSec();
+        if (_helloPending && t >= _helloNext) {
+            _helloPending = false;
+            _helloAttempts += 1;
+            _transmit(Proto.hello(_kv, t, Budget.free(_kv)), null);
+            return;
+        }
         var e = Outbox.next(_kv, t);
         if (e == null) {
             return;
@@ -207,38 +218,32 @@ class PhoneLink {
         _transmit(msg, e[OB_MID] as String);
     }
 
-    function _flush() as Void {
-        if (_busy || _control.size() == 0 || !_linkUp()) {
-            return;
-        }
-        var msg = _control[0];
-        _control = _control.slice(1, null);
-        _transmit(msg, null);
-    }
-
     function _transmit(msg as Dictionary, dataMid as String?) as Void {
         _busy = true;
+        var hello = U.eq(U.str(msg, "t"), "hello");
         try {
-            Communications.transmit(msg, null, new TxListener(self, dataMid));
+            Communications.transmit(msg, null, new TxListener(self, dataMid, hello));
         } catch (e) {
-            onSent(dataMid, false);
+            onSent(dataMid, hello, false);
         }
     }
 
     //! Transmit finished (success = handed to the phone, not delivered).
-    function onSent(dataMid as String?, ok as Boolean) as Void {
+    function onSent(dataMid as String?, hello as Boolean, ok as Boolean) as Void {
         _busy = false;
         if (!ok) {
             lastError = "Phone not reachable";
             if (dataMid != null) {
                 Outbox.transmitFailed(_kv, dataMid, _nowSec());
             }
+            if (hello && !_helloPending && _helloAttempts < HELLO_ATTEMPTS) {
+                _helloPending = true;
+                _helloNext = _nowSec() + PUMP_MS / 1000;
+            }
         } else {
             lastError = null;
         }
-        if (_control.size() > 0) {
-            _flush();
-        } else if (ok) {
+        if (_control.size() > 0 || ok) {
             pump();
         }
     }
@@ -248,19 +253,21 @@ class TxListener extends Communications.ConnectionListener {
 
     private var _link as PhoneLink;
     private var _mid as String?;
+    private var _hello as Boolean;
 
-    function initialize(link as PhoneLink, mid as String?) {
+    function initialize(link as PhoneLink, mid as String?, hello as Boolean) {
         ConnectionListener.initialize();
         _link = link;
         _mid = mid;
+        _hello = hello;
     }
 
     function onComplete() as Void {
-        _link.onSent(_mid, true);
+        _link.onSent(_mid, _hello, true);
     }
 
     function onError() as Void {
-        _link.onSent(_mid, false);
+        _link.onSent(_mid, _hello, false);
     }
 }
 

@@ -35,8 +35,53 @@ function testPlanPutAckAndRetry(logger as Test.Logger) as Boolean {
 (:test)
 class QuietPhoneLink extends PhoneLink {
     function initialize(kv as Kv) { PhoneLink.initialize(kv); }
-    function _flush() as Void {}
     function pump() as Void {}
+}
+
+(:test)
+class SyncTestPhoneLink extends PhoneLink {
+    var nowSec as Number = 1000;
+    var connected as Boolean = false;
+    var sent as Array<String> = [] as Array<String>;
+
+    function initialize(kv as Kv) { PhoneLink.initialize(kv); }
+    function _nowSec() as Number { return nowSec; }
+    function _phoneConnected() as Boolean { return connected; }
+    function _transmit(msg as Dictionary, dataMid as String?) as Void {
+        sent.add(U.str(msg, "t") as String);
+    }
+}
+
+(:test)
+function testFirstSyncCoalescesHelloAndRetriesTransportFailure(logger as Test.Logger) as Boolean {
+    var kv = new MemKv();
+    var link = new SyncTestPhoneLink(kv);
+    link._requestHello(); // The inventory requested during app startup.
+    link.syncNow();
+    Test.assertEqual(0, kv.writes);
+    Test.assertEqual(0, link.sent.size());
+    link.onTimer();
+    Test.assertEqual(0, link.sent.size()); // The request survives a disconnected phone.
+
+    link.connected = true;
+    link.nowSec = 1005;
+    link.onTimer();
+    Test.assertEqual(1, link.sent.size());
+    Fx.eqs("hello", link.sent[0]);
+    link.onSent(null, true, false);
+    link.nowSec = 1009;
+    link.onTimer();
+    Test.assertEqual(1, link.sent.size());
+    link.nowSec = 1010;
+    link.onTimer();
+    Test.assertEqual(2, link.sent.size());
+    Fx.eqs("hello", link.sent[1]);
+    link.onSent(null, true, true);
+    Test.assert(link.lastError == null);
+    link.nowSec = 1015;
+    link.onTimer();
+    Test.assertEqual(2, link.sent.size()); // No duplicate reconnect hello.
+    return true;
 }
 
 (:test)

@@ -149,6 +149,7 @@ orchestration, not an additional wire message; see [design.md](design.md) for da
 | `sets` | Array<Set> | strength / build-to-max sets (§4.3) |
 | `att` | Integer | build_to_max: admitted attempt limit (≤ 30) |
 | `win` | Integer | optional build_to_max countdown in seconds (1–7200). The watch closes the exercise at the deadline and lets the athlete confirm or cancel a set whose entry began before it. |
+| `iv` | Integer | optional strength_sets interval between scheduled set starts, in seconds (1–3600). The first set starts with the part. After each logged or skipped set, the watch waits until the next scheduled start and then opens that set. An overdue set stays available for entry. |
 | `sc` | Score | score rule (§4.4) |
 | `ld` | Array<LoadItem> | loaded metcon items whose actual load is entered on the result screen (REQ-WE06): `{ "id": nodeId, "nm": "Thruster", "v": 43, "u": "kg", "c": 1 }` (`v` omitted when unresolved) |
 | `ra` | Integer | prescribed rest after this part, seconds (counts as active time, REQ-WR08) |
@@ -202,7 +203,7 @@ Mode mapping the phone compiles:
 | `r` | target reps (Integer). **Omitted** when the target is unresolved (range, `max`) → watch opens rep entry before logging (REQ-WS02). |
 | `rx` | rep display text ("3", "5-8", "max") |
 | `w` | load `{v, u, c}`: `v` value (Number, per implement), `u` `"kg"`/`"lb"`, `c` implement count (1 barbell, 2 dumbbells). **Unresolved load** (missing 1RM, H9; runtime back-off): send `w` with `u` and `c` but **without `v`** → manual load entry in that unit is required before logging. Bodyweight-only sets carry `"bw": true` instead of `w`. The final set carries `rest: 0` unless rest is prescribed. |
-| `rest` | rest after this set, seconds (omitted/0 = no rest; never after the final set unless prescribed) |
+| `rest` | rest after this set, seconds (omitted/0 = no rest; never after the final set unless prescribed). A part with `iv` uses its scheduled starts. |
 | `ty` | `warmup` · `working` · `top` · `backoff` · `amrap` |
 | `nt` | note line ≤ 28 chars (shown under the target) |
 

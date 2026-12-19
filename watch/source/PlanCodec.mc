@@ -122,6 +122,8 @@ module PlanCodec {
                 || !_optRange(part, "att", 1, MAX_SETS)
                 || !_optRange(part, "win", 1, 7200)
                 || (part.hasKey("win") && !U.eq(mode, "build_to_max"))
+                || !_optRange(part, "iv", 1, 3600)
+                || (part.hasKey("iv") && !U.eq(mode, "strength_sets"))
                 || !_optRange(part, "ra", 0, 7200)
                 || !_optStr(part, "lv", 12)
                 || !_lines(part, "lvs", 6, 12, false)) {

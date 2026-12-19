@@ -347,7 +347,10 @@ class Session {
                 return;
             }
             var cue = sr.restCue(_prevRunMs, runMs);
-            if (cue == RC_TEN) {
+            if (sr.advanceIfDue(runMs)) {
+                Alerts.work();
+                _refresh(true);
+            } else if (cue == RC_TEN) {
                 Alerts.restWarning();
             } else if (cue == RC_ZERO) {
                 Alerts.restOver();
@@ -809,8 +812,10 @@ class Session {
             return true;
         }
         if (sr.resting()) {
-            sr.startNext();
-            WatchUi.requestUpdate();
+            if (sr.intervalMs == 0) {
+                sr.startNext();
+                WatchUi.requestUpdate();
+            }
             return true;
         }
         if (sr.needsEntry()) {
@@ -837,7 +842,7 @@ class Session {
     //! Skip the current strength rest from its pause menu.
     function skipStrengthRest() as Boolean {
         var sr = strength;
-        if (sr == null || frozen || clock.state != CS_PAUSED || !sr.resting()) { return false; }
+        if (sr == null || frozen || clock.state != CS_PAUSED || !sr.resting() || sr.intervalMs > 0) { return false; }
         var before = sr.snapshot();
         sr.startNext();
         return _commitStrength(sr, now(), before);

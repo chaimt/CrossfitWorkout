@@ -106,6 +106,8 @@ class StrengthView extends WatchUi.View {
         var elapsed = s.clock.partRunAt(t);
         if (sr.windowMs > 0) {
             head += "  " + Fmt.clock(Fmt.countdownSeconds(sr.windowMs - elapsed));
+        } else if (sr.intervalMs > 0 && !sr.resting()) {
+            head += "  " + Fmt.clock(Fmt.countdownSeconds((sr.current + 1) * sr.intervalMs - elapsed));
         }
         var left = sr.restLeftMs(elapsed);
         if (left != null) {

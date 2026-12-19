@@ -355,6 +355,36 @@ function testUnresolvedTargetsNeedEntry(logger as Test.Logger) as Boolean {
 }
 
 (:test)
+function testScheduledStrengthLogsManualLoadsOnFixedCadence(logger as Test.Logger) as Boolean {
+    var part = Fx.strengthPart();
+    part["iv"] = 150;
+    var sets = part["sets"] as Array;
+    for (var i = 0; i < sets.size(); i++) {
+        ((sets[i] as Dictionary)["w"] as Dictionary).remove("v");
+    }
+    var run = new StrengthRun(part, "kg");
+    Test.assert(run.needsEntry());
+    Test.assert(run.logWith(30000, 3, 90.0, "done"));
+    Test.assertEqual(120000, run.restLeftMs(30000));
+    Test.assertEqual(90, (run.lastLog() as Array)[SR_LOAD]);
+    Test.assert(!run.advanceIfDue(149999));
+    Test.assert(run.advanceIfDue(150000));
+    Test.assertEqual(90.0, run.prefillLoad());
+    Test.assert(run.logWith(175000, 3, 95.0, "done"));
+    Test.assertEqual(125000, run.restLeftMs(175000));
+    Test.assert(run.advanceIfDue(310000));
+    Test.assert(run.skipSet(310000));
+    Test.assertEqual(140000, run.restLeftMs(310000));
+    Test.assert(run.advanceIfDue(450000));
+    Test.assert(run.logWith(610000, 3, 100.0, "done"));
+    Test.assert(!run.resting());
+    Test.assert(run.logWith(635000, 3, 105.0, "done"));
+    Test.assert(run.isFinished());
+    Test.assertEqual(105.0, run.bestLoad());
+    return true;
+}
+
+(:test)
 function testBuildToMaxHeaviestCompletedSet(logger as Test.Logger) as Boolean {
     var part = Fx.strengthPart();
     part["mode"] = "build_to_max";

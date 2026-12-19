@@ -181,6 +181,9 @@ object WorkoutValidator {
                 b("missing_duration", "Max effort needs a window or an attempt count", null, "format.windowSec")
             } else f.windowSec?.let { positive(it, "windowSec", "Max-effort window") }
             is StrengthSets -> {
+                if (f.intervalSec != null && f.intervalSec !in 1..3600) {
+                    b("invalid_bounds", "Time between set starts must be between 1 second and 1 hour", null, "format.intervalSec")
+                }
                 val setIds = BodyTree.items(p.body).flatMap { i -> i.sets.map { it.id } }.toSet()
                 f.setRefs.filter { it !in setIds }.forEach {
                     b("dangling_reference", "Set reference $it not found", it, "format.setRefs")

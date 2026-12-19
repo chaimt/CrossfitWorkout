@@ -4,16 +4,26 @@ import com.wodcapture.domain.DomainJson
 import com.wodcapture.domain.Fixtures
 import com.wodcapture.domain.IdSource
 import com.wodcapture.domain.TestSupport
+import com.wodcapture.domain.fid
 import com.wodcapture.domain.eval.EvalHarness
 import com.wodcapture.domain.isWireUuid
 import com.wodcapture.domain.model.BodyTree
 import com.wodcapture.domain.model.Emom
 import com.wodcapture.domain.model.Intervals
+import com.wodcapture.domain.model.Item
+import com.wodcapture.domain.model.Part
+import com.wodcapture.domain.model.PartKind
 import com.wodcapture.domain.model.ParseResult
+import com.wodcapture.domain.model.PercentOfMax
+import com.wodcapture.domain.model.RepTarget
+import com.wodcapture.domain.model.Station
+import com.wodcapture.domain.model.StrengthSet
+import com.wodcapture.domain.model.StrengthSets
 import com.wodcapture.domain.model.SourceKind
 import com.wodcapture.domain.plan.CompileResult
 import com.wodcapture.domain.plan.PlanCompiler
 import com.wodcapture.domain.plan.WatchPart
+import com.wodcapture.domain.protocol.WatchPlanCodec
 import com.wodcapture.domain.validation.WorkoutValidator
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -219,6 +229,43 @@ class CloudLlmParserTest {
         assertEquals(draft.workout.parts.single().body.single().id, repaired.parts.single().body.single().id)
         assertEquals("18/14 cal Row", compileMetcon(draft.copy(workout = repaired)).mv?.first())
         assertEquals("18/14 cal Row", compileMetcon(parseMetcon(legacy = true)).mv?.first())
+    }
+
+    @Test
+    fun legacyTimedDeadliftsCompileWithIndividualSetsAndManualWeights() {
+        val percentages = listOf(70, 75, 80, 80, 80)
+        val lift = Item(
+            id = fid(99, 2, 1),
+            name = "Deficit Deadlift",
+            sets = percentages.mapIndexed { i, percent ->
+                StrengthSet(fid(99, 3, i + 1), RepTarget(3), PercentOfMax(percent.toDouble()))
+            },
+        )
+        val part = Part(
+            id = fid(99, 1, 1),
+            kind = PartKind.STRENGTH,
+            format = Emom(150, 5, listOf(Station(lift.id))),
+            body = listOf(lift),
+            notes = "After sets 1–3: 16–20 banded tricep extensions",
+        )
+        val draft = Fixtures.h2.expected.copy(parts = listOf(part))
+        val repaired = ParsedWorkoutRepair.repair(draft, emptyList())
+        val repairedPart = repaired.parts.single()
+        assertEquals(150, assertIs<StrengthSets>(repairedPart.format).intervalSec)
+        assertEquals(part.body, repairedPart.body)
+        assertEquals(part.notes, repairedPart.notes)
+        val plan = assertIs<CompileResult.Success>(
+            PlanCompiler(TestSupport.catalog).compile(repaired, TestSupport.profile, Fixtures.h2.identity),
+        ).plan
+        val compiled = plan.p.single()
+        assertEquals("strength_sets", compiled.mode)
+        assertEquals(150, compiled.iv)
+        assertEquals("load", compiled.sc.ty)
+        assertNull(compiled.seg)
+        val sets = assertNotNull(compiled.sets)
+        assertEquals(percentages.map { "$it% 1RM: enter load" }, sets.map { it.nt })
+        assertTrue(sets.all { it.r == 3 && it.rest == 0 && it.w?.u == "kg" && it.w.v == null })
+        assertEquals(plan, WatchPlanCodec.parse(WatchPlanCodec.toJson(plan)))
     }
 
     private fun compileMetcon(result: ParseResult): WatchPart {

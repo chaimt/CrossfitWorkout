@@ -231,6 +231,7 @@ M: list[tuple[str, list[str], str, str, str, str, dict[str, Any]]] = [
     ("Dumbbell Turkish get-up", ["DB TGU"], "dumbbell", "reps", "Y", "dumbbell", {"side": "each"}),
     # Owner reports (2026-11-19): alternation + DB hang variants the board actually uses.
     ("Dumbbell hang clean and jerk", ["DB HC&J", "DB hang clean and jerk"], "dumbbell", "reps", "Y", "dumbbell", {}),
+    ("Dumbbell hang power clean and jerk", ["DB hang power C&J", "DB hang power clean and jerk"], "dumbbell", "reps", "Y", "dumbbell", {}),
     ("Alternating dumbbell hang clean and jerk", ["alt DB HC&J", "alternating DB hang clean and jerk"], "dumbbell", "reps", "Y", "dumbbell", {}),
     ("Dumbbell hang clean and push jerk", ["DB HC push jerk"], "dumbbell", "reps", "Y", "dumbbell", {}),
     ("Dumbbell hang clean and push press", ["DB HC push press"], "dumbbell", "reps", "Y", "dumbbell", {}),

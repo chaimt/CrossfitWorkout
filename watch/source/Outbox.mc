@@ -222,6 +222,15 @@ module Outbox {
     //! fresh retry budget. Automatic drains (app start, reconnect, hello)
     //! are rate-limited; explicit ones (Sync, sync.req, new result) are not.
     function startDrain(kv as Kv, nowSec as Number, explicit as Boolean) as Boolean {
+        return _startDrain(kv, nowSec, explicit, false);
+    }
+
+    //! Explicit watch Sync also retries entries blocked by an earlier error.
+    function startManualDrain(kv as Kv, nowSec as Number) as Void {
+        _startDrain(kv, nowSec, true, true);
+    }
+
+    function _startDrain(kv as Kv, nowSec as Number, explicit as Boolean, unblock as Boolean) as Boolean {
         if (!explicit) {
             var last = U.asNum(kv.get("obd"));
             if (last != null && nowSec - last < AUTO_DRAIN_INTERVAL && nowSec >= last) {
@@ -232,7 +241,7 @@ module Outbox {
         var ob = entries(kv);
         for (var i = 0; i < ob.size(); i++) {
             var e = ob[i] as Array;
-            if (e[OB_STATE] == OS_PENDING || e[OB_STATE] == OS_WAITING) {
+            if (e[OB_STATE] == OS_PENDING || e[OB_STATE] == OS_WAITING || (unblock && e[OB_STATE] == OS_BLOCKED)) {
                 e[OB_STATE] = OS_PENDING;
                 e[OB_TRIES] = 0;
                 e[OB_NEXT] = nowSec;
@@ -240,20 +249,6 @@ module Outbox {
         }
         _save(kv, ob);
         return true;
-    }
-
-    //! Explicit user Sync also unblocks errored entries for one more try.
-    function unblockAll(kv as Kv, nowSec as Number) as Void {
-        var ob = entries(kv);
-        for (var i = 0; i < ob.size(); i++) {
-            var e = ob[i] as Array;
-            if (e[OB_STATE] == OS_BLOCKED) {
-                e[OB_STATE] = OS_PENDING;
-                e[OB_TRIES] = 0;
-                e[OB_NEXT] = nowSec;
-            }
-        }
-        _save(kv, ob);
     }
 
     function _find(ob as Array, mid as String) as Number {

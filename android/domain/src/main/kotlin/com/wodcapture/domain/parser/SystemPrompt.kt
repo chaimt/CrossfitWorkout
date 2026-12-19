@@ -8,7 +8,7 @@ import com.wodcapture.domain.catalog.MovementCatalog
  * per-request data so prompt caching applies; bump [VERSION] whenever the text changes.
  */
 object SystemPrompt {
-    const val VERSION = "wod-parse-v4"
+    const val VERSION = "wod-parse-v5"
 
     fun build(catalog: MovementCatalog): String = buildString {
         append(INSTRUCTIONS.trimIndent()).append("\n\n")
@@ -50,6 +50,11 @@ object SystemPrompt {
           group: betweenOnly true. Buy-in / cash-out: item role buy_in / cash_out.
         - Strength "Back squat 5x3 @80%": one item with 5 `sets`, each reps {value:3}, load
           percent_1rm 80, restSec from the board. Rep ranges: reps {value:5, upTo:8}. Max: {max:true}.
+          A single lift with prescribed sets at fixed start times (for example, "Strength:
+          E2.5MOM x 5 sets, Deficit Deadlift 3-3-3-3-3 at 70-75-80-80-80%") is strength_sets
+          with intervalSec 150, kind strength, scoring load, and one explicit set per interval
+          with its own reps and load. Use intervalSec for the cadence, not restSec. Preserve
+          any instructions between sets in notes, separate from the required lift sets.
           Supersets A1/A2 are one part with a `group` kind `superset`; complexes "3 PC + 1 PJ" are a
           group kind `complex`.
         - Format: for_time {capSec, eachRoundForTime}; amrap {durationSec}; emom {intervalSec,

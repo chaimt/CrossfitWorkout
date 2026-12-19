@@ -446,6 +446,8 @@ data class StrengthSets(
      * themselves stay absolute, so the watch still never computes a percentage (REQ-WS07).
      */
     val topWeight: Mass? = null,
+    /** Time between scheduled set starts, measured from the start of the part. */
+    val intervalSec: Int? = null,
 ) : Format
 
 @Serializable

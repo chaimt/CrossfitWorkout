@@ -60,6 +60,7 @@ class StrengthRun {
     //! Attempt limit for build_to_max.
     var attemptLimit as Number = 30;
     var windowMs as Number = 0;
+    var intervalMs as Number = 0;
     //! Rest start (part ms) and length; restStartMs < 0 = no rest running.
     var restStartMs as Number = -1;
     var restMs as Number = 0;
@@ -78,6 +79,8 @@ class StrengthRun {
         attemptLimit = att == null ? MAX_SETS : U.clamp(att, 1, MAX_SETS);
         var win = U.num(part, "win");
         windowMs = buildToMax && win != null ? win * 1000 : 0;
+        var interval = U.num(part, "iv");
+        intervalMs = !buildToMax && interval != null ? interval * 1000 : 0;
         defaultUnit = unit;
     }
 
@@ -257,7 +260,9 @@ class StrengthRun {
         var rest = U.num(set, "rest");
         current += 1;
         tweak = -1.0;
-        if (rest != null && rest > 0 && !isFinished()) {
+        if (intervalMs > 0) {
+            _waitForScheduledSet(pressMs);
+        } else if (rest != null && rest > 0 && !isFinished()) {
             restStartMs = pressMs;
             restMs = rest * 1000;
         } else {
@@ -289,6 +294,18 @@ class StrengthRun {
         return restStartMs >= 0;
     }
 
+    //! Scheduled sets stay anchored to the part start, including after late entries.
+    function _waitForScheduledSet(nowMs as Number) as Void {
+        restMs = current * intervalMs;
+        restStartMs = !isFinished() && nowMs < restMs ? 0 : -1;
+    }
+
+    function advanceIfDue(nowMs as Number) as Boolean {
+        if (intervalMs == 0 || !resting() || nowMs < restMs) { return false; }
+        startNext();
+        return true;
+    }
+
     //! Cue when rest crosses 10 s or 0 between two ticks.
     function restCue(prevMs as Number, nowMs as Number) as Number {
         if (restStartMs < 0 || nowMs <= prevMs) {
@@ -312,7 +329,7 @@ class StrengthRun {
 
     //! Adjust the current rest by seconds while paused. Returns its new remaining ms.
     function adjustRest(nowMs as Number, deltaSec as Number) as Number? {
-        if (!resting()) { return null; }
+        if (!resting() || intervalMs > 0) { return null; }
         var elapsed = nowMs - restStartMs;
         var remaining = restMs - elapsed + deltaSec * 1000;
         remaining = U.clamp(remaining, 0, 3600000);
@@ -375,7 +392,11 @@ class StrengthRun {
             loadUnit(set, defaultUnit), implementCount(set), "skipped", ms]);
         current += 1;
         tweak = -1.0;
-        restStartMs = -1;
+        if (intervalMs > 0) {
+            _waitForScheduledSet(ms);
+        } else {
+            restStartMs = -1;
+        }
         return true;
     }
 

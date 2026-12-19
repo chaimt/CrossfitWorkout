@@ -3,6 +3,8 @@ package com.wodcapture.domain.plan
 import com.wodcapture.domain.Fixtures
 import com.wodcapture.domain.TestSupport
 import com.wodcapture.domain.fid
+import com.wodcapture.domain.model.AbsoluteLoad
+import com.wodcapture.domain.model.Amrap
 import com.wodcapture.domain.model.BodyTree
 import com.wodcapture.domain.model.BuildToMax
 import com.wodcapture.domain.model.Emom
@@ -11,7 +13,10 @@ import com.wodcapture.domain.model.FallbackTimer
 import com.wodcapture.domain.model.ForTime
 import com.wodcapture.domain.model.Group
 import com.wodcapture.domain.model.Item
+import com.wodcapture.domain.model.Mass
 import com.wodcapture.domain.model.MassUnit
+import com.wodcapture.domain.model.Measure
+import com.wodcapture.domain.model.MeasureKind
 import com.wodcapture.domain.model.Part
 import com.wodcapture.domain.model.RepTarget
 import com.wodcapture.domain.model.Rest
@@ -204,6 +209,31 @@ class PlanCompilerTest {
         val part = success(compiler.compile(noCap, TestSupport.profile, Fixtures.h1.identity)).plan.p[0]
         assertEquals(null, part.sc.cap)
         assertEquals(null, part.seg!![0].cap)
+    }
+
+    @Test
+    fun dumbbellHangPowerCleanAndJerkFitsWatchLineInExistingDrafts() {
+        val name = "Dumbbell hang power clean and jerk"
+        val movementId = "dumbbell_hang_power_clean_and_jerk"
+        assertEquals(movementId, TestSupport.catalog.lookup("DB hang power clean and jerk")?.id)
+
+        for (id in listOf(null, movementId)) {
+            val item = Item(
+                id = fid(99, 2, 1),
+                movementId = id,
+                name = name,
+                measure = Measure(MeasureKind.REPS, 10.0),
+                load = AbsoluteLoad(Mass(17.5, MassUnit.KG)),
+            )
+            val part = Part(id = fid(99, 1, 1), format = Amrap(900), body = listOf(item))
+            val workout = Fixtures.h10.expected.copy(parts = listOf(part))
+            val compiled = success(compiler.compile(workout, TestSupport.profile, Fixtures.h10.identity)).plan.p.single()
+            val line = "10 DB hang power C&J 17.5 kg"
+            assertEquals(listOf(line), compiled.mv)
+            assertTrue(line in compiled.ln)
+            assertEquals("DB hang power C&J", compiled.ld!!.single().nm)
+            assertEquals(17.5, compiled.ld.single().v)
+        }
     }
 
     @Test
