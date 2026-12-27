@@ -159,14 +159,24 @@ class Session {
     // ------------------------------------------------------------------
     // Lifecycle
 
-    //! Start: frozen snapshot, HR sensor, prep countdown (once per session).
+    //! Start: frozen snapshot, workout sensors, prep countdown (once per session).
     function begin() as Boolean {
         if (!kv.put("snap", plan)) {
             message = "Storage full";
             return false;
         }
-        if (Toybox has :Sensor && Sensor has :setEnabledSensors) {
-            Sensor.setEnabledSensors([Sensor.SENSOR_HEARTRATE] as Array<Sensor.SensorType>);
+        // Enable independently so an unsupported type cannot disable HR.
+        if (!_enableSensor(Sensor.SENSOR_HEARTRATE)) {
+            _enableSensor(Sensor.SENSOR_ONBOARD_HEARTRATE);
+        }
+        if (!_enableSensor(Sensor.SENSOR_PULSE_OXIMETRY)) {
+            _enableSensor(Sensor.SENSOR_ONBOARD_PULSE_OXIMETRY);
+        }
+        var types = [Sensor.SENSOR_FOOTPOD,
+            Sensor.SENSOR_BIKESPEED, Sensor.SENSOR_BIKECADENCE, Sensor.SENSOR_BIKEPOWER,
+            Sensor.SENSOR_TEMPERATURE] as Array<Sensor.SensorType>;
+        for (var i = 0; i < types.size(); i++) {
+            _enableSensor(types[i]);
         }
         _loadPart();
         var prep = U.asNum(settings["prep"]);
@@ -258,7 +268,23 @@ class Session {
         }
     }
 
+    private var _sensors as Array<Sensor.SensorType> = [];
+
+    function _enableSensor(kind as Sensor.SensorType) as Boolean {
+        try {
+            if (Sensor.enableSensorType(kind)) {
+                _sensors.add(kind);
+                return true;
+            }
+        } catch (ignored) {}
+        return false;
+    }
+
     function _stopTimer() as Void {
+        for (var i = 0; i < _sensors.size(); i++) {
+            try { Sensor.disableSensorType(_sensors[i]); } catch (ignored) {}
+        }
+        _sensors = [];
         if (_timer != null) {
             (_timer as Timer.Timer).stop();
             _timer = null;
@@ -654,6 +680,7 @@ class Session {
         if (!Outbox.enqueue(kv, "result.put", o.resultId, 1, Uuid.v4(), Time.now().value())) {
             return false;
         }
+        Weights.remember(kv, part, r);
         _notifyResultQueued();
         return true;
     }

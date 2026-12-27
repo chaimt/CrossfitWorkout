@@ -61,8 +61,12 @@ module CoachUi {
                 return [pending, new FinalizationDelegate(s, pending)];
             }
             var lines = Summary.sessionLines(s);
-            var sv = new TextView("Session done", lines, "START to close");
-            return [sv, new TextDelegate(sv, null)];
+            var done = new WatchUi.Menu2({:title => "Session done"});
+            done.addItem(new WatchUi.MenuItem("Sync to phone", "START to sync", :sync, null));
+            for (var i = 0; i < lines.size(); i++) {
+                done.addItem(new WatchUi.MenuItem(lines[i] as String, null, :info, null));
+            }
+            return [done, new FinishedDelegate()];
         }
         if (s.strength != null) {
             var v = new StrengthView(s);
@@ -81,6 +85,14 @@ module CoachUi {
     function showLines(title as String, lines as Array) as Void {
         var v = new TextView(title, lines, null);
         WatchUi.pushView(v, new TextDelegate(v, null), WatchUi.SLIDE_LEFT);
+    }
+}
+
+class FinishedDelegate extends WatchUi.Menu2InputDelegate {
+    function initialize() { Menu2InputDelegate.initialize(); }
+
+    function onSelect(item as WatchUi.MenuItem) as Void {
+        if (item.getId() == :sync) { HomeDelegate.requestSync(item); }
     }
 }
 

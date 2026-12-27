@@ -104,14 +104,17 @@ class HomeDelegate extends WatchUi.Menu2InputDelegate {
         } else if (id == :settings) {
             WatchUi.pushView(new SettingsMenu(), new SettingsDelegate(), WatchUi.SLIDE_LEFT);
         } else if (id == :sync) {
-            if (app.link != null) {
-                (app.link as PhoneLink).syncNow();
-            }
-            item.setSubLabel("Sync requested");
-            WatchUi.requestUpdate();
+            requestSync(item);
         } else if (id == :recovered) {
             _recovered();
         }
+    }
+
+    static function requestSync(item as WatchUi.MenuItem) as Void {
+        var link = CoachApp.instance().link;
+        if (link != null) { link.syncNow(); }
+        item.setSubLabel(link == null ? "Phone unavailable" : "Sync requested");
+        WatchUi.requestUpdate();
     }
 
     //! REQ-WO06: offer View result or Start new attempt after recovery.
@@ -235,6 +238,9 @@ class PlanMenu extends WatchUi.Menu2 {
         var parts = p["p"] as Array;
         addItem(new WatchUi.IconMenuItem("Run all", parts.size().format("%d") + " parts - "
             + U.str(p, "date") + " " + U.str(p, "tz"), :all, new HomeMenuIcon(Rez.Drawables.MenuPlay), null));
+        if (Weights.available(parts)) {
+            addItem(new WatchUi.MenuItem("Weights", "Review before Run all", :weights, null));
+        }
         for (var i = 0; i < parts.size(); i++) {
             var part = parts[i] as Dictionary;
             addItem(new WatchUi.IconMenuItem(U.str(part, "l") + " - " + U.str(part, "n"), _modeLabel(part), i, new HomeMenuIcon(iconFor(part)), null));
@@ -286,6 +292,8 @@ class PlanDelegate extends WatchUi.Menu2InputDelegate {
         var id = item.getId();
         if (id == :all) {
             CoachUi.start(_menu.plan, _menu.allIndices(), _menu.edits, _menu.restartOf);
+        } else if (id == :weights) {
+            WeightMenu.open(_menu.plan, _menu.plan["p"] as Array);
         } else if (id == :delete) {
             // Destructive: second press confirms (REQ-WN06).
             if (!_deleteArmed) {
@@ -353,6 +361,9 @@ class PartMenu extends WatchUi.Menu2 {
         if (U.flag(part, "fb", false)) {
             // REQ-DM18 label for reviewed fallbacks.
             addItem(new WatchUi.IconMenuItem("Manual timer", "no automatic movement/interrupt/rest cues", :none, new HomeMenuIcon(PlanMenu.iconFor(part)), null));
+        }
+        if (Weights.available([part])) {
+            addItem(new WatchUi.MenuItem("Weights", "Review before Start", :weights, null));
         }
         fields = Edits.fields(part);
         if (U.eq(U.str(part, "trk"), "mv") && U.arr(part, "mv") != null
@@ -467,6 +478,8 @@ class PartDelegate extends WatchUi.Menu2InputDelegate {
         if (id == :start) {
             CoachUi.start(_menu.owner.plan, [_menu.index] as Array<Number>, _menu.owner.edits,
                 _menu.owner.restartOf);
+        } else if (id == :weights) {
+            WeightMenu.open(_menu.owner.plan, [_menu.part]);
         } else if (id == :startAt) {
             StartStation.open(_menu);
         } else if (id instanceof Number) {

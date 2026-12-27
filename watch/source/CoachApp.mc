@@ -123,7 +123,7 @@ class CoachApp extends Application.AppBase {
     }
 
     const WIPE_KEYS = ["ix", "tb", "gen", "hx", "ob", "obd", "prof", "ovr", "ck0", "ck1", "ckp",
-        "snap"] as Array<String>;
+        "snap", "weights"] as Array<String>;
 
     //! Plans changed (plan.put / plan.del applied): refresh menus.
     function onInboxChanged() as Void {

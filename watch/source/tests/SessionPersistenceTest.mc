@@ -1,6 +1,7 @@
 // Regression tests for normal-session durability, separate from crash recovery.
 import Toybox.Lang;
 import Toybox.Test;
+import Toybox.WatchUi;
 
 (:test)
 class PersistenceSession extends Session {
@@ -153,6 +154,9 @@ function testSessionSummaryFailureKeepsRecoveryState(logger as Test.Logger) as B
     (view[1] as FinalizationDelegate).onSelect();
     Test.assert(s.finalized);
     Test.assert(s.closed);
+    var done = CoachUi._stageView(s);
+    Test.assert(done[1] instanceof FinishedDelegate);
+    Test.assertEqual(0, (done[0] as WatchUi.Menu2).findItemById(:sync));
     Test.assert(!Checkpoint.exists(kv));
     Test.assert(kv.get("snap") == null);
     Test.assertEqual(1, Outbox.pendingCount(kv));
@@ -198,5 +202,66 @@ function testInterruptedPartWriteFailureRetainsDraft(logger as Test.Logger) as B
     Test.assert(s.finalized);
     Test.assertEqual(2, Outbox.pendingCount(kv));
     Test.assert(s.outcome == null);
+    return true;
+}
+
+(:test)
+function testLastWeightFromEarlierPlan(logger as Test.Logger) as Boolean {
+    var kv = new MemKv();
+    var p = Fx.plan();
+    var id = U.str(p, "id") as String;
+    Fx.eqs("ok", Inbox.put(kv, id, 2, p, 100, 100000)[0] as String);
+    var part = Fx.strengthPart();
+    var rows = part["sets"] as Array;
+    var first = rows[0] as Dictionary;
+    var r = {"pl" => id, "pr" => 2, "pt" => part["id"], "sets" => [
+        [first["id"], 0, 3, 3, 85, "kg", 1, "done", 100],
+        [(rows[1] as Dictionary)["id"], 1, 3, 0, 95, "kg", 1, "skipped", 200]
+    ]};
+    Test.assert(History.add(kv, "old", "r", "", "", 100, "", "completed", r));
+    var last = Weights.recent(kv);
+    first.put("id", "new-node");
+    Test.assertEqual(85.0, last.get(Weights.keyOf(first, "kg", 1)));
+    Test.assert(last.get(Weights.keyOf(first, "lb", 1)) == null);
+    Test.assert(last.get(Weights.keyOf(first, "kg", 2)) == null);
+    var menu = new WeightMenu(new WatchUi.Menu2({}), [part], "kg", last);
+    Test.assert(menu.subtitle(0).find("Last 85") != null);
+    Test.assertEqual(100.0, StrengthRun.targetLoad(first));
+    menu.accept(8625);
+    Test.assertEqual(86.25, StrengthRun.targetLoad(first));
+    Test.assertEqual(100.0, StrengthRun.targetLoad(rows[1] as Dictionary));
+    return true;
+}
+
+(:test)
+function testWeightMenuUnresolvedAndMetcon(logger as Test.Logger) as Boolean {
+    var kv = new MemKv();
+    var bw = {"sets" => [{"bw" => true}]};
+    Test.assert(!Weights.available([bw]));
+    var row = {"id" => "s", "nm" => "Press"};
+    var part = {"l" => "A", "sets" => [row]};
+    var menu = new WeightMenu(new WatchUi.Menu2({}), [bw, part], "lb", {});
+    menu.accept(4250);
+    Test.assertEqual(42.5, StrengthRun.targetLoad(row));
+    Fx.eqs("lb", StrengthRun.loadUnit(row, "kg"));
+    var s = new PersistenceSession(kv);
+    var metcon = new WeightMenu(new WatchUi.Menu2({}), [s.part], "kg", {});
+    metcon.accept(3925);
+    var loads = s._plannedLoads();
+    Test.assertEqual(39.25, (loads[0] as Array)[1]);
+    Weights.remember(kv, s.part, {"ld" => loads});
+    var item = (s.part["ld"] as Array)[0] as Dictionary;
+    Test.assertEqual(39.25, Weights.recent(kv).get(Weights.keyOf(item, "kg", 1)));
+    return true;
+}
+
+(:test)
+function testWorkoutSensorLifecycle(logger as Test.Logger) as Boolean {
+    var s = new Session(new MemKv(), Fx.plan(), [0] as Array<Number>, {}, null);
+    s.settings.put("prep", 10);
+    s.recorder = new Recorder(false);
+    Test.assert(s.begin());
+    s.close();
+    Test.assert(s.strength != null);
     return true;
 }
